@@ -1,0 +1,154 @@
+// Оружие Повелителя: гигантский меч, секира, молот, кинжалы, копьё.
+// Все модели строятся вдоль оси -Z (как держит контроллер в VR).
+import * as THREE from 'three';
+import { mergeColored, outlineFor, partMesh, vcToon, PURPLE } from './toon.js';
+
+const B = (x, y, z) => new THREE.BoxGeometry(x, y, z);
+const C = (a, b, h, s = 10) => new THREE.CylinderGeometry(a, b, h, s);
+const R90 = Math.PI / 2;
+const STEEL = 0x3a3448, EDGE = 0xc8c0e0, GRIP = 0x281830, GOLD = 0x9a70d0, GLOW = 0xc070ff;
+
+function blade2D(len, w, tipLen) {
+  const s = new THREE.Shape();
+  s.moveTo(-w / 2, 0); s.lineTo(-w / 2, len - tipLen); s.lineTo(0, len); s.lineTo(w / 2, len - tipLen); s.lineTo(w / 2, 0); s.lineTo(-w / 2, 0);
+  return s;
+}
+function extr(shape, depth) {
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: depth * 0.4, bevelSize: depth * 0.4, bevelSegments: 1 });
+  g.translate(0, 0, -depth / 2);
+  return g;
+}
+
+export const WEAPONS = [
+  {
+    id: 'sword', name: 'Гигантский меч', key: '1', dmg: 34, ref: 6, minSpeed: 2.2, heavy: false, dur: 0.42, color: 0xd9a8ff,
+    build() {
+      const blade = extr(blade2D(1.35, 0.2, 0.3), 0.04);
+      blade.rotateX(-R90); blade.translate(0, 0, -0.18);
+      const fuller = B(0.04, 0.01, 1.0); fuller.translate(0, 0, -0.75);
+      return [
+        { g: C(0.035, 0.04, 0.3), c: GRIP, r: [R90, 0, 0], p: [0, 0, 0.02] },
+        { g: B(0.42, 0.07, 0.08), c: GOLD, p: [0, 0, -0.16] },
+        { g: new THREE.SphereGeometry(0.06, 10, 8), c: GOLD, p: [0, 0, 0.2] },
+        { g: blade, c: EDGE },
+        { g: fuller, c: GLOW, p: [0, 0.027, 0] }, { g: fuller, c: GLOW, p: [0, -0.027, 0] },
+      ];
+    },
+    hits: [[0, 0, -0.5, 0.14], [0, 0, -0.9, 0.14], [0, 0, -1.3, 0.14]],
+    trail: [[0, 0, -0.3], [0, 0, -1.5]],
+    // поза в режиме мыши: [время, позиция руки, поворот]
+    swing: [[0, [0.42, -0.3, -0.55], [0.6, 0, 0]], [0.32, [0.62, 0.05, -0.35], [1.3, -1.0, -0.6]], [0.62, [-0.45, -0.7, -0.6], [-1.05, 1.15, 0.8]], [1, [0.42, -0.3, -0.55], [0.6, 0, 0]]],
+    hitWindow: [0.32, 0.66],
+  },
+  {
+    id: 'axe', name: 'Гигантская секира', key: '2', dmg: 46, ref: 6, minSpeed: 2.2, heavy: true, dur: 0.58, color: 0xffb0d0,
+    build() {
+      const s = new THREE.Shape();
+      s.moveTo(0, -0.12); s.quadraticCurveTo(0.35, -0.35, 0.45, -0.05); s.quadraticCurveTo(0.5, 0.2, 0.42, 0.45); s.quadraticCurveTo(0.3, 0.2, 0, 0.12);
+      const head = extr(s, 0.05); head.rotateY(R90); head.rotateX(-R90);
+      const head2 = head.clone(); head2.rotateZ(Math.PI);
+      head.translate(0, 0, -1.05); head2.translate(0, 0, -1.05);
+      return [
+        { g: C(0.04, 0.045, 1.35), c: 0x4a2c20, r: [R90, 0, 0], p: [0, 0, -0.5] },
+        { g: B(0.1, 0.1, 0.3), c: STEEL, p: [0, 0, -1.05] },
+        { g: head, c: EDGE }, { g: head2, c: EDGE },
+        { g: new THREE.ConeGeometry(0.05, 0.2, 6), c: GOLD, r: [-R90, 0, 0], p: [0, 0, -1.28] },
+        { g: B(0.12, 0.12, 0.04), c: GLOW, p: [0, 0, -1.05] },
+      ];
+    },
+    hits: [[0.3, 0, -1.05, 0.26], [-0.3, 0, -1.05, 0.26], [0, 0, -0.8, 0.12]],
+    trail: [[0, 0, -0.6], [0.45, 0, -1.05]],
+    swing: [[0, [0.42, -0.3, -0.5], [0.7, 0, 0]], [0.38, [0.5, 0.25, -0.2], [1.9, -0.4, -0.4]], [0.66, [-0.2, -0.75, -0.65], [-1.15, 0.6, 0.6]], [1, [0.42, -0.3, -0.5], [0.7, 0, 0]]],
+    hitWindow: [0.38, 0.7],
+  },
+  {
+    id: 'hammer', name: 'Гигантский молот', key: '3', dmg: 52, ref: 5, minSpeed: 2.0, heavy: true, dur: 0.72, color: 0xa0c0ff, slam: true,
+    build() {
+      return [
+        { g: C(0.045, 0.05, 1.3), c: 0x3a2418, r: [R90, 0, 0], p: [0, 0, -0.45] },
+        { g: B(0.36, 0.36, 0.62), c: STEEL, p: [0, 0, -1.15], r: [0, R90, 0] },
+        { g: B(0.4, 0.4, 0.08), c: GOLD, p: [0.25, 0, -1.15], r: [0, R90, 0] },
+        { g: B(0.4, 0.4, 0.08), c: GOLD, p: [-0.25, 0, -1.15], r: [0, R90, 0] },
+        { g: new THREE.ConeGeometry(0.09, 0.25, 6), c: EDGE, p: [0, 0, -1.47], r: [-R90, 0, 0] },
+        { g: B(0.38, 0.06, 0.38), c: GLOW, p: [0, 0, -1.15], r: [0, R90, 0] },
+      ];
+    },
+    hits: [[0, 0, -1.15, 0.36], [0, 0, -0.8, 0.12]],
+    trail: [[0, 0, -0.8], [0, 0, -1.4]],
+    swing: [[0, [0.38, -0.3, -0.5], [0.7, 0, 0]], [0.42, [0.2, 0.35, -0.15], [2.4, 0, -0.1]], [0.66, [0.05, -0.65, -0.7], [-1.1, 0, 0]], [1, [0.38, -0.3, -0.5], [0.7, 0, 0]]],
+    hitWindow: [0.45, 0.72],
+  },
+  {
+    id: 'daggers', name: 'Кинжалы-близнецы', key: '4', dmg: 16, ref: 4, minSpeed: 1.6, heavy: false, dur: 0.2, color: 0xe0b0ff, dual: true,
+    build() {
+      const blade = extr(blade2D(0.42, 0.07, 0.12), 0.02); blade.rotateX(-R90); blade.translate(0, 0, -0.08);
+      return [
+        { g: C(0.025, 0.03, 0.14), c: GRIP, r: [R90, 0, 0], p: [0, 0, 0.02] },
+        { g: B(0.16, 0.03, 0.04), c: GOLD, p: [0, 0, -0.07] },
+        { g: blade, c: EDGE }, { g: B(0.015, 0.03, 0.25), c: GLOW, p: [0, 0, -0.25] },
+      ];
+    },
+    hits: [[0, 0, -0.25, 0.12], [0, 0, -0.45, 0.12]],
+    trail: [[0, 0, -0.1], [0, 0, -0.5]],
+    swing: [[0, [0.3, -0.32, -0.45], [0.2, 0, 0]], [0.3, [0.25, -0.25, -0.3], [0.3, 0.1, 0]], [0.6, [0.08, -0.5, -1.15], [-0.4, -0.05, 0]], [1, [0.3, -0.32, -0.45], [0.2, 0, 0]]],
+    hitWindow: [0.3, 0.75],
+  },
+  {
+    id: 'spear', name: 'Копьё Бездны', key: '5', dmg: 40, ref: 6, minSpeed: 2.2, heavy: false, dur: 0.4, color: 0xc890ff, reach: true,
+    build() {
+      const tip = extr(blade2D(0.45, 0.16, 0.25), 0.03); tip.rotateX(-R90); tip.translate(0, 0, -2.0);
+      return [
+        { g: C(0.035, 0.035, 2.2), c: 0x2a1c3a, r: [R90, 0, 0], p: [0, 0, -0.85] },
+        { g: C(0.06, 0.05, 0.12), c: GOLD, r: [R90, 0, 0], p: [0, 0, -1.98] },
+        { g: tip, c: EDGE },
+        { g: B(0.3, 0.04, 0.04), c: GOLD, p: [0, 0, -2.02] },
+        { g: C(0.04, 0.04, 0.08), c: GLOW, r: [R90, 0, 0], p: [0, 0, 0.25] },
+      ];
+    },
+    hits: [[0, 0, -2.15, 0.16], [0, 0, -1.85, 0.12], [0, 0, -1.5, 0.1]],
+    trail: [[0, 0, -1.6], [0, 0, -2.45]],
+    swing: [[0, [0.3, -0.35, -0.2], [0.05, 0, 0]], [0.3, [0.3, -0.3, 0.15], [0.1, 0.05, 0]], [0.55, [0.12, -0.5, -1.0], [-0.25, 0.02, 0]], [1, [0.3, -0.35, -0.2], [0.05, 0, 0]]],
+    hitWindow: [0.3, 0.7],
+  },
+];
+
+const builtCache = {};
+export function buildWeaponMesh(def) {
+  if (!builtCache[def.id]) { const geo = mergeColored(def.build()); builtCache[def.id] = { geo, ol: outlineFor(geo) }; }
+  const b = builtCache[def.id];
+  const mat = vcToon();
+  mat.emissive = new THREE.Color(0x000000);
+  return partMesh(b.geo, b.ol, mat, 0.01);
+}
+
+// Латная перчатка босса
+let gauntGeo = null;
+export function buildGauntlet(left) {
+  if (!gauntGeo) {
+    const items = [
+      { g: B(0.11, 0.1, 0.14), c: 0x2a2236, p: [0, 0, 0.02] },
+      { g: C(0.07, 0.09, 0.18, 8), c: 0x3a2e4a, r: [R90, 0, 0], p: [0, 0, 0.16] },
+      { g: B(0.12, 0.03, 0.12), c: PURPLE, p: [0, 0.055, 0.02] },
+    ];
+    for (let i = 0; i < 4; i++) items.push({ g: new THREE.ConeGeometry(0.018, 0.09, 4), c: 0x9a90b0, p: [-0.045 + i * 0.03, 0.03, -0.07], r: [-R90 - 0.6, 0, 0] });
+    for (const s of [-1, 1]) items.push({ g: new THREE.ConeGeometry(0.03, 0.12, 5), c: 0x9a90b0, p: [0.0, 0.07, 0.12 + s * 0.04], r: [-0.4, 0, 0] });
+    const geo = mergeColored(items); gauntGeo = { geo, ol: outlineFor(geo) };
+  }
+  const m = partMesh(gauntGeo.geo, gauntGeo.ol, vcToon(), 0.008);
+  if (left) m.scale.x = -1;
+  return m;
+}
+
+// Интерполяция позы для режима мыши
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _ea = new THREE.Euler(), _eb = new THREE.Euler(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
+export function swingPose(def, k, outPos, outQuat) {
+  const s = def.swing;
+  let i = 0; while (i < s.length - 2 && k > s[i + 1][0]) i++;
+  const [t0, p0, r0] = s[i], [t1, p1, r1] = s[i + 1];
+  let u = Math.min(1, Math.max(0, (k - t0) / (t1 - t0)));
+  u = u * u * (3 - 2 * u);
+  _a.set(...p0); _b.set(...p1); outPos.copy(_a.lerp(_b, u));
+  // линейная интерполяция углов: дуга удара идёт так, как задумано (slerp срезал путь через верх)
+  _ea.set(r0[0] + (r1[0] - r0[0]) * u, r0[1] + (r1[1] - r0[1]) * u, r0[2] + (r1[2] - r0[2]) * u, 'YXZ');
+  outQuat.setFromEuler(_ea);
+}
