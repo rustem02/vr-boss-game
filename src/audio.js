@@ -38,6 +38,10 @@ export class Sfx {
   hurt() { this.tone(200, 0.3, 0.35, 'square', 0.5); this.noiseHit(800, 1, 0.2, 0.3); }
   arrow() { this.noiseHit(3000, 3, 0.15, 0.2, 'bandpass', 0.5); this.tone(700, 0.1, 0.1, 'triangle', 0.6); }
   holy() { [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 1.6, 0.08, 'sine', 1.0, i * 0.08)); }
+  slice(big) { this.noiseHit(big ? 1200 : 2400, 1.5, big ? 0.3 : 0.18, 0.45, 'bandpass', 0.6); this.tone(big ? 140 : 220, 0.2, 0.3, 'sawtooth', 0.5); this.noiseHit(500, 0.6, 0.25, 0.3, 'lowpass', 0.5); }
+  thud(k = 1) { this.tone(60 + 30 * k, 0.25, 0.25 + 0.3 * k, 'sine', 0.5); this.noiseHit(300, 0.8, 0.15, 0.25 * k + 0.1, 'lowpass', 0.4); }
+  whoosh() { this.noiseHit(900, 0.7, 0.4, 0.25, 'bandpass', 3); }
+  force() { this.tone(160, 0.5, 0.35, 'sawtooth', 0.4); this.noiseHit(700, 0.5, 0.5, 0.5, 'lowpass', 0.3); this.tone(420, 0.4, 0.12, 'square', 0.5); }
   shatter() { for (let i = 0; i < 6; i++) this.tone(1500 + Math.random() * 2500, 0.4, 0.1, 'triangle', 0.7, i * 0.03); this.noiseHit(5000, 1, 0.5, 0.4); }
   startMusic(mode = 'dark') {
     if (!this.ctx) return;

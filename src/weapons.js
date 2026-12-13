@@ -24,18 +24,18 @@ export const WEAPONS = [
     id: 'sword', name: 'Гигантский меч', key: '1', dmg: 34, ref: 6, minSpeed: 2.2, heavy: false, dur: 0.42, color: 0xd9a8ff,
     build() {
       const blade = extr(blade2D(1.35, 0.2, 0.3), 0.04);
-      blade.rotateX(-R90); blade.translate(0, 0, -0.18);
-      const fuller = B(0.04, 0.01, 1.0); fuller.translate(0, 0, -0.75);
+      blade.rotateX(-R90); blade.translate(0, 0, -0.095);
+      const fuller = B(0.04, 0.01, 1.0); fuller.translate(0, 0, -0.665);
       return [
-        { g: C(0.035, 0.04, 0.3), c: GRIP, r: [R90, 0, 0], p: [0, 0, 0.02] },
-        { g: B(0.42, 0.07, 0.08), c: GOLD, p: [0, 0, -0.16] },
-        { g: new THREE.SphereGeometry(0.06, 10, 8), c: GOLD, p: [0, 0, 0.2] },
+        { g: C(0.033, 0.038, 0.17), c: GRIP, r: [R90, 0, 0], p: [0, 0, 0.005] },
+        { g: B(0.42, 0.07, 0.08), c: GOLD, p: [0, 0, -0.075] },
+        { g: new THREE.SphereGeometry(0.055, 10, 8), c: GOLD, p: [0, 0, 0.115] },
         { g: blade, c: EDGE },
         { g: fuller, c: GLOW, p: [0, 0.027, 0] }, { g: fuller, c: GLOW, p: [0, -0.027, 0] },
       ];
     },
-    hits: [[0, 0, -0.5, 0.14], [0, 0, -0.9, 0.14], [0, 0, -1.3, 0.14]],
-    trail: [[0, 0, -0.3], [0, 0, -1.5]],
+    hits: [[0, 0, -0.42, 0.14], [0, 0, -0.82, 0.14], [0, 0, -1.22, 0.14]],
+    trail: [[0, 0, -0.22], [0, 0, -1.42]],
     // поза в режиме мыши: [время, позиция руки, поворот]
     swing: [[0, [0.42, -0.3, -0.55], [0.6, 0, 0]], [0.32, [0.62, 0.05, -0.35], [1.3, -1.0, -0.6]], [0.62, [-0.45, -0.7, -0.6], [-1.05, 1.15, 0.8]], [1, [0.42, -0.3, -0.55], [0.6, 0, 0]]],
     hitWindow: [0.32, 0.66],
@@ -112,29 +112,51 @@ export const WEAPONS = [
   },
 ];
 
+// Лезвие разворачиваем ребром по линии костяшек (как держат настоящий меч):
+// ширина клинка идёт вдоль оси Y рукояти, рукоять — по оси Z контроллера.
+const rotZ = v => [-v[1], v[0], v[2], ...v.slice(3)];
+for (const d of WEAPONS) { d.hits = d.hits.map(rotZ); d.trail = d.trail.map(rotZ); }
+
 const builtCache = {};
 export function buildWeaponMesh(def) {
-  if (!builtCache[def.id]) { const geo = mergeColored(def.build()); builtCache[def.id] = { geo, ol: outlineFor(geo) }; }
+  if (!builtCache[def.id]) { const geo = mergeColored(def.build()); geo.rotateZ(R90); builtCache[def.id] = { geo, ol: outlineFor(geo) }; }
   const b = builtCache[def.id];
   const mat = vcToon();
   mat.emissive = new THREE.Color(0x000000);
   return partMesh(b.geo, b.ol, mat, 0.01);
 }
 
-// Латная перчатка босса
+// Латная перчатка босса — сжатый кулак, обхвативший рукоять.
+// Оси как у WebXR grip space (правая рука): рукоять идёт по оси Z (−Z — в сторону большого пальца),
+// тыльная сторона кисти смотрит в +X, ладонь — в −X, костяшки — в −Y, запястье и предплечье — в +Y/+Z.
+// Левую руку получаем зеркалом по X.
 let gauntGeo = null;
 export function buildGauntlet(left) {
   if (!gauntGeo) {
+    const DARK = 0x2a2236, PLATE = 0x3a2e4a, METAL = 0x9a90b0;
     const items = [
-      { g: B(0.11, 0.1, 0.14), c: 0x2a2236, p: [0, 0, 0.02] },
-      { g: C(0.07, 0.09, 0.18, 8), c: 0x3a2e4a, r: [R90, 0, 0], p: [0, 0, 0.16] },
-      { g: B(0.12, 0.03, 0.12), c: PURPLE, p: [0, 0.055, 0.02] },
+      { g: B(0.03, 0.1, 0.095), c: DARK, p: [0.038, -0.005, 0] },          // тыльная сторона кисти
+      { g: B(0.012, 0.06, 0.06), c: PURPLE, p: [0.056, 0.0, 0] },           // фиолетовая пластина
+      { g: B(0.028, 0.05, 0.085), c: PLATE, p: [-0.042, 0.042, 0.005] },    // основание ладони
     ];
-    for (let i = 0; i < 4; i++) items.push({ g: new THREE.ConeGeometry(0.018, 0.09, 4), c: 0x9a90b0, p: [-0.045 + i * 0.03, 0.03, -0.07], r: [-R90 - 0.6, 0, 0] });
-    for (const s of [-1, 1]) items.push({ g: new THREE.ConeGeometry(0.03, 0.12, 5), c: 0x9a90b0, p: [0.0, 0.07, 0.12 + s * 0.04], r: [-0.4, 0, 0] });
+    const zs = [-0.033, -0.011, 0.011, 0.033], len = [1, 1.05, 1, 0.85];
+    zs.forEach((z, i) => {
+      const k = len[i];
+      items.push({ g: B(0.075 * k, 0.026, 0.02), c: PLATE, p: [0.0, -0.052, z] });               // основные фаланги (лицевая сторона кулака)
+      items.push({ g: B(0.024, 0.05 * k, 0.02), c: PLATE, p: [-0.047, -0.027, z] });             // согнутые пальцы на ладонной стороне
+      items.push({ g: B(0.03, 0.022, 0.022), c: DARK, p: [0.03, -0.058, z] });                   // костяшка
+      items.push({ g: new THREE.ConeGeometry(0.011, 0.04, 4), c: METAL, p: [0.034, -0.078, z], r: [Math.PI, 0, 0] }); // шип на костяшке
+    });
+    // большой палец обхватывает рукоять со стороны −Z и ложится на указательный
+    items.push({ g: B(0.024, 0.055, 0.024), c: PLATE, p: [-0.03, 0.012, -0.058], r: [0, 0, 0.5] });
+    items.push({ g: B(0.022, 0.03, 0.022), c: DARK, p: [-0.04, -0.022, -0.052] });
+    // запястье и наруч уходят назад вдоль предплечья
+    items.push({ g: C(0.05, 0.068, 0.2, 8), c: PLATE, r: [Math.PI / 4, 0, 0], p: [0.006, 0.105, 0.085] });
+    items.push({ g: C(0.072, 0.072, 0.03, 8), c: PURPLE, r: [Math.PI / 4, 0, 0], p: [0.006, 0.072, 0.052] });
+    for (const s2 of [-1, 1]) items.push({ g: new THREE.ConeGeometry(0.022, 0.1, 5), c: METAL, p: [0.06, 0.12 + s2 * 0.02, 0.1 - s2 * 0.02], r: [0, 0, -1.2] });
     const geo = mergeColored(items); gauntGeo = { geo, ol: outlineFor(geo) };
   }
-  const m = partMesh(gauntGeo.geo, gauntGeo.ol, vcToon(), 0.008);
+  const m = partMesh(gauntGeo.geo, gauntGeo.ol, vcToon(), 0.006);
   if (left) m.scale.x = -1;
   return m;
 }

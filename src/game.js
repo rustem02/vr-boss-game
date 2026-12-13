@@ -9,6 +9,8 @@ import { Enemy, Projectiles, Hero, pick } from './enemies.js';
 import { PlayerShots } from './magic.js';
 import { PURPLE } from './toon.js';
 import { VrControls } from './controls.js';
+import { Gore } from './gore.js';
+import { Powers } from './powers.js';
 
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 
@@ -49,6 +51,9 @@ export class Game {
     this.shots = new PlayerShots(this);
     this.enemies = []; this.hero = null; this.souls = []; this.timers = [];
     this.player = new Player(this);
+    this.gore = new Gore(this);
+    this.powers = new Powers(this);
+    this.slowmo = 0;
     this.hud = new Hud(this);
     this.vrControls = new VrControls(this);
     this.player.bindDesktop(canvas);
@@ -132,17 +137,25 @@ export class Game {
           out.move.addScaledVector(f, -ax[1]).addScaledVector(r, ax[0]);
         }
         if (edge(0)) P.tryCast();
-        out.barrier = pressed(1);
+        // хват: схватить рядом или телекинезом издалека; отпустил — бросок
+        if (edge(1)) this.powers.grab('L');
+        if (!pressed(1) && prev[1]) this.powers.release('L');
         if (edge(4)) P.nextSpell(1);
-        if (edge(5)) P.tryRage();
+        // Y: короткое нажатие — толчок, удержание — барьер
+        if (edge(5)) this.xr.yDown = this.time;
+        if (pressed(5) && this.xr.yDown != null && this.time - this.xr.yDown > 0.28) out.barrier = true;
+        if (!pressed(5) && prev[5] && this.xr.yDown != null) { if (this.time - this.xr.yDown <= 0.28) this.powers.push(); this.xr.yDown = null; }
         if (edge(3)) this.vrControls.toggle();
       } else if (h === 'right') {
         if (this.xr.turnReady && Math.abs(ax[0]) > 0.7) { this.snapTurn(ax[0] > 0 ? -Math.PI / 6 : Math.PI / 6); this.xr.turnReady = false; }
-        if (Math.abs(ax[0]) < 0.3) this.xr.turnReady = true;
+        if (Math.abs(ax[0]) < 0.3 && Math.abs(ax[1]) < 0.3) this.xr.turnReady = true;
+        if (this.xr.turnReady && ax[1] < -0.75 && Math.abs(ax[0]) < 0.5) { P.tryRoar(); this.xr.turnReady = false; }
+        if (this.xr.turnReady && ax[1] > 0.75 && Math.abs(ax[0]) < 0.5) { P.tryRage(); this.xr.turnReady = false; }
         if (edge(0)) P.trySkill();
-        if (edge(1)) P.tryRoar();
+        if (edge(1)) this.powers.grab('R');
+        if (!pressed(1) && prev[1]) this.powers.release('R');
         if (edge(4)) P.setWeapon(P.weaponIdx + 1);
-        if (edge(5)) P.setWeapon(P.weaponIdx - 1);
+        if (edge(5)) this.powers.throwWeapon();
         if (edge(3)) this.pendingDash = true;
       }
       for (let i = 0; i < gp.buttons.length; i++) prev[i] = pressed(i);
@@ -172,6 +185,46 @@ export class Game {
     this.fx.particles.burst(at, opts.src === 'melee' ? 10 : 5, opts.src === 'melee' ? 0xffffff : PURPLE, 4, 0.1, 0.3, { star: true });
     if (!opts.quiet || dmg >= 20) this.fx.text(at.clone().add(tmp.set(0, 0.35, 0)), (opts.crit ? 'КРИТ! ' : '') + Math.round(dmg), { color: opts.crit ? '#ffe060' : '#ffffff', size: opts.crit ? 0.3 : 0.22, life: 0.8 });
     if (opts.src === 'melee') { this.sfx.hit(opts.heavy); this.hitStop = Math.max(this.hitStop, opts.crit || killed ? 0.09 : 0.05); if (opts.heavy || opts.crit) this.shake(0.12); }
+    this.goreHit(e, dmg, dir, opts, killed);
+    if (opts.src === 'melee' || opts.src === 'weaponThrow') this.player.bloody = 1;
+  }
+  // Кровь и расчленение: часть тела выбирается по тому, где прошёл клинок
+  goreHit(e, dmg, dir, opts, killed) {
+    const G = this.gore; if (!G) return;
+    const at = opts.at || e.center();
+    const nd = tmp2.copy(dir).setY(Math.max(0, dir.y)); if (nd.lengthSq() < 1e-6) nd.copy(this.player.forwardFlat()); nd.normalize();
+    const physical = opts.src === 'melee' || opts.src === 'throw' || opts.src === 'weaponThrow' || opts.src === 'dash' || opts.src === 'slam';
+    if (physical) G.spray(at, nd.clone().add(tmp.set(0, 0.4, 0)), killed ? 20 : 10, killed ? 3 : 2.4, 0.6, 0.04);
+    const who = e.corpse || e;
+    if (opts.cut) {
+      let key = G.pickPart(e.ch, e.severed, opts.cut.a, opts.cut.b, 0.45);
+      const strong = killed || opts.crit || dmg >= 18;
+      if (key === 'head' || key === 'torso') { if (!(killed || dmg >= 30 || (opts.crit && dmg >= 22))) key = strong ? (Math.random() < 0.5 ? 'armL' : 'armR') : null; }
+      else if (!strong) key = null;
+      if (key && e.severed.has(key)) key = null;
+      if (!key && killed) key = G.pickPart(e.ch, e.severed, opts.cut.a, opts.cut.b, 0.9);
+      if (key) {
+        const piece = G.sever(who, key, nd.clone().multiplyScalar(2.5 + Math.min(3, dmg / 15)), { power: 1 });
+        if (piece && !e.dead) e.onSever(key);
+        if (piece && (key === 'head' || key === 'torso')) {
+          this.fx.text(at.clone().add(tmp.set(0, 0.5, 0)), key === 'head' ? 'ОБЕЗГЛАВЛЕН!' : 'ПОПОЛАМ!', { color: '#ff5070', stroke: '#300010', size: 0.34, life: 1.1 });
+          this.slowmo = Math.max(this.slowmo, this.vr ? 0.35 : 0.55);
+          this.panic(at);
+        }
+      }
+    } else if (killed && (opts.blunt || (opts.heavy && opts.src === 'melee' && this.player.def.id === 'hammer') || (opts.src === 'slam' && Math.random() < 0.5))) {
+      G.explode(who, nd, 1);
+      this.slowmo = Math.max(this.slowmo, this.vr ? 0.25 : 0.4);
+      this.panic(at);
+    }
+  }
+  // соседи в ужасе: короткое оцепенение
+  panic(at) {
+    for (const o of this.enemies) {
+      if (o.dead || o.held || o.center(tmp).distanceTo(at) > 4) continue;
+      o.stun = Math.max(o.stun, 0.9);
+      if (Math.random() < 0.3) this.fx.text(o.headPos(), pick(['Ч-что это?!', 'Он чудовище!', 'Бегите!', 'Кья-а-а!']), { bubble: true, size: 0.24, life: 1, follow: o.root, off: 1.2 });
+    }
   }
   onKill(e) {
     this.stats.kills++;
@@ -225,6 +278,7 @@ export class Game {
     this.hud.clearSubs();
     document.body.classList.add('playing'); document.body.classList.remove('ended');
     this.sfx.startMusic('dark');
+    this.gore.spawnProps();
     this.waveIdx = -1;
     this.state = 'intro';
     this.hud.title('ФИНАЛЬНЫЙ БОСС', 'Ты — Повелитель этого подземелья', 3.5);
@@ -240,6 +294,7 @@ export class Game {
     this.souls.length = 0;
     this.projectiles.clear(); this.shots.clear();
     this.timers.length = 0;
+    this.powers.reset(); this.gore.clear(); this.slowmo = 0;
     if (this.pillar) { this.scene.remove(this.pillar); this.pillar = null; }
     if (this.lightSword) { this.scene.remove(this.lightSword); this.lightSword = null; }
   }
@@ -269,6 +324,7 @@ export class Game {
     this.fx.fadeTarget = 0.7;
     this.later(4.5, () => {
       for (const e of this.enemies) e.dispose(); this.enemies.length = 0; this.projectiles.clear();
+      this.powers.reset();
       const P = this.player; P.hp = P.maxHp; P.mana = P.maxMana; P.disabled = false;
       this.fx.fadeTarget = 0; this.waveIdx--; this.nextWave();
     });
@@ -413,13 +469,16 @@ export class Game {
   frame() {
     const rdt = Math.min(0.05, this.clock.getDelta());
     this.hitStop -= rdt;
-    const dt = rdt * this.timeScale * (this.hitStop > 0 ? 0.08 : 1);
+    this.slowmo -= rdt;
+    const dt = rdt * this.timeScale * (this.hitStop > 0 ? 0.08 : 1) * (this.slowmo > 0 ? 0.3 : 1);
     this.time += rdt;
     const xrIn = this.vr ? this.readXR() : null;
     this.scene.updateMatrixWorld();
     this.updateBoss();
     if (this.running) this.player.update(rdt, xrIn);
     this.updateBoss();
+    this.powers.update(dt, rdt);
+    this.gore.update(dt);
     this.world.update(dt, this.time);
 
     // таймеры сценария

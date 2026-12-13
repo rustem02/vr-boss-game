@@ -92,11 +92,16 @@ function bodySpec(type) {
       { g: G.cap(0.155, 0.2), c: C, p: [0, 0.2, 0] },
       { g: G.cyl(0.165, 0.165, 0.06, 12), c: 0x5a3a20, p: [0, 0.06, 0] },
     ] },
-    head: { pivot: [0, 0.82, 0], items: [{ g: G.sph(0.245, 18, 14), c: S, p: [0, 0.22, 0] }, { g: G.cyl(0.05, 0.06, 0.1), c: S, p: [0, 0.03, 0] }, ...hairItems(t)] },
-    armL: { pivot: [0.2, 0.76, 0], items: [{ g: G.cap(0.055, 0.2), c: C, p: [0, -0.14, 0] }, { g: G.sph(0.06), c: S, p: [0, -0.31, 0] }] },
-    armR: { pivot: [-0.2, 0.76, 0], items: [{ g: G.cap(0.055, 0.2), c: C, p: [0, -0.14, 0] }, { g: G.sph(0.06), c: S, p: [0, -0.31, 0] }] },
-    legL: { pivot: [0.08, 0.42, 0], items: [{ g: G.cap(0.07, 0.2), c: type === 'priest' || type === 'mage' ? C : 0x3a3050, p: [0, -0.17, 0] }, { g: G.box(0.13, 0.12, 0.2), c: boot, p: [0, -0.37, 0.03] }] },
-    legR: { pivot: [-0.08, 0.42, 0], items: [{ g: G.cap(0.07, 0.2), c: type === 'priest' || type === 'mage' ? C : 0x3a3050, p: [0, -0.17, 0] }, { g: G.box(0.13, 0.12, 0.2), c: boot, p: [0, -0.37, 0.03] }] },
+    head: { pivot: [0, 0.82, 0], parent: 'torso', items: [{ g: G.sph(0.245, 18, 14), c: S, p: [0, 0.22, 0] }, { g: G.cyl(0.05, 0.06, 0.1), c: S, p: [0, 0.03, 0] }, ...hairItems(t)] },
+    // руки и ноги из двух сегментов: плечо + предплечье с кистью, бедро + голень с сапогом
+    armL: { pivot: [0.2, 0.76, 0], parent: 'torso', items: [{ g: G.cap(0.056, 0.08), c: C, p: [0, -0.075, 0] }] },
+    armR: { pivot: [-0.2, 0.76, 0], parent: 'torso', items: [{ g: G.cap(0.056, 0.08), c: C, p: [0, -0.075, 0] }] },
+    foreL: { pivot: [0.2, 0.6, 0], parent: 'armL', items: [{ g: G.cap(0.05, 0.07), c: C, p: [0, -0.065, 0] }, { g: G.sph(0.06), c: S, p: [0, -0.15, 0] }] },
+    foreR: { pivot: [-0.2, 0.6, 0], parent: 'armR', items: [{ g: G.cap(0.05, 0.07), c: C, p: [0, -0.065, 0] }, { g: G.sph(0.06), c: S, p: [0, -0.15, 0] }] },
+    legL: { pivot: [0.08, 0.42, 0], items: [{ g: G.cap(0.07, 0.07), c: type === 'priest' || type === 'mage' ? C : 0x3a3050, p: [0, -0.1, 0] }] },
+    legR: { pivot: [-0.08, 0.42, 0], items: [{ g: G.cap(0.07, 0.07), c: type === 'priest' || type === 'mage' ? C : 0x3a3050, p: [0, -0.1, 0] }] },
+    shinL: { pivot: [0.08, 0.22, 0], parent: 'legL', items: [{ g: G.cap(0.065, 0.05), c: type === 'priest' || type === 'mage' ? C : 0x3a3050, p: [0, -0.07, 0] }, { g: G.box(0.13, 0.12, 0.2), c: boot, p: [0, -0.17, 0.03] }] },
+    shinR: { pivot: [-0.08, 0.22, 0], parent: 'legR', items: [{ g: G.cap(0.065, 0.05), c: type === 'priest' || type === 'mage' ? C : 0x3a3050, p: [0, -0.07, 0] }, { g: G.box(0.13, 0.12, 0.2), c: boot, p: [0, -0.17, 0.03] }] },
     weapon: { pivot: [-0.2, 0.45, 0.06], items: [] },
     offhand: { pivot: [0.24, 0.48, 0.08], items: [] },
   };
@@ -135,9 +140,9 @@ function getBuilt(type) {
   const spec = bodySpec(type);
   const built = {};
   for (const [k, v] of Object.entries(spec)) {
-    if (!v.items.length) { built[k] = { pivot: v.pivot }; continue; }
+    if (!v.items.length) { built[k] = { pivot: v.pivot, parent: v.parent }; continue; }
     const geo = mergeColored(v.items);
-    built[k] = { pivot: v.pivot, geo, outline: outlineFor(geo) };
+    built[k] = { pivot: v.pivot, parent: v.parent, geo, outline: outlineFor(geo) };
   }
   specCache[type] = built;
   return built;
@@ -150,16 +155,19 @@ export function buildCharacter(type) {
   const root = new THREE.Group();
   const body = new THREE.Group(); root.add(body);
   const parts = {};
-  const order = ['hips', 'torso', 'legL', 'legR', 'weapon', 'offhand'];
-  for (const k of order) { const g = new THREE.Group(); g.position.set(...built[k].pivot); body.add(g); parts[k] = g; }
-  // голова и руки — дети торса (чтобы наклон торса их двигал)
-  for (const k of ['head', 'armL', 'armR']) {
-    const g = new THREE.Group(); const p = built[k].pivot; g.position.set(p[0], p[1] - 0.45, p[2]); parts.torso.add(g); parts[k] = g;
+  // части тела — группы-суставы; позиция ребёнка = его сустав минус сустав родителя
+  const order = ['hips', 'torso', 'legL', 'legR', 'shinL', 'shinR', 'head', 'armL', 'armR', 'foreL', 'foreR', 'weapon', 'offhand'];
+  for (const k of order) {
+    const g = new THREE.Group(); g.name = k;
+    const b = built[k], par = b.parent;
+    if (par) { const pp = built[par].pivot; g.position.set(b.pivot[0] - pp[0], b.pivot[1] - pp[1], b.pivot[2] - pp[2]); parts[par].add(g); }
+    else { g.position.set(...b.pivot); body.add(g); }
+    parts[k] = g;
   }
-  // оружие держит правая рука
-  parts.armR.add(parts.weapon); parts.weapon.position.set(0, -0.31, 0.04); parts.weapon.rotation.x = Math.PI / 2 - 0.2;
-  parts.armL.add(parts.offhand); parts.offhand.position.set(0.02, -0.3, 0.05);
-  for (const k of Object.keys(parts)) if (built[k].geo) parts[k].add(partMesh(built[k].geo, built[k].outline, mat, k === 'head' ? 0.012 : 0.014));
+  // оружие держит правая кисть, щит/лук — левая
+  parts.foreR.add(parts.weapon); parts.weapon.position.set(0, -0.15, 0.04); parts.weapon.rotation.x = Math.PI / 2 - 0.2;
+  parts.foreL.add(parts.offhand); parts.offhand.position.set(0.02, -0.14, 0.05);
+  for (const k of Object.keys(parts)) if (built[k].geo) { const m = partMesh(built[k].geo, built[k].outline, mat, k === 'head' ? 0.012 : 0.014); m.name = k + 'Mesh'; parts[k].add(m); }
   // лицо
   const key = type;
   if (!faceTexCache[key]) faceTexCache[key] = faceTexture(t.eye, { star: type === 'hero', angry: type === 'warrior' || type === 'hero' });
@@ -178,6 +186,7 @@ export function animate(ch, st) {
   p.legL.rotation.x = Math.sin(w) * 0.8 * wa; p.legR.rotation.x = -Math.sin(w) * 0.8 * wa;
   p.armL.rotation.x = -Math.sin(w) * 0.6 * wa; p.armR.rotation.x = Math.sin(w) * 0.6 * wa;
   p.armL.rotation.z = 0.15; p.armR.rotation.z = -0.15;
+  if (p.shinL) { p.shinL.rotation.x = Math.max(0, -Math.sin(w)) * 0.9 * wa; p.shinR.rotation.x = Math.max(0, Math.sin(w)) * 0.9 * wa; p.foreL.rotation.x = -0.25; p.foreR.rotation.x = -0.25; }
   ch.body.position.y = Math.abs(Math.sin(w)) * 0.05 * wa + Math.sin(st.t * 2) * 0.008;
   p.torso.rotation.x = 0.12 * wa; p.torso.rotation.y = 0; p.head.rotation.set(-0.1 * wa, 0, 0);
   if (st.attack > 0) {

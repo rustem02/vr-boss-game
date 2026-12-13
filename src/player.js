@@ -18,6 +18,7 @@ export class Player {
     this.cd = { dash: 0, roar: 0, rage: 0, skill: 0, cast: 0 };
     this.cdMax = { dash: 2.5, roar: 9, rage: 22, skill: 3.5, cast: 0.35 };
     this.rageT = 0; this.barrier = false; this.weaponHidden = 0; this.broken = false; this.disabled = false;
+    this.weaponOut = false; this.handBusyR = false; this.bloody = 0;
     this.yaw = 0; this.pitch = 0;
     this.keys = new Set(); this.mouse = { l: false, r: false };
     this.dash = null;
@@ -31,7 +32,7 @@ export class Player {
     this.flame = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), new THREE.MeshBasicMaterial({ color: 0xd8a0ff }));
     const halo = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 8), new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.flame.add(halo); this.flameHalo = halo;
-    this.flame.position.set(0, 0.11, -0.02);
+    this.flame.position.set(0, -0.02, -0.11); // над большим пальцем
     this.holdL.add(this.flame);
 
     // Режим мыши: руки — дети камеры
@@ -64,7 +65,7 @@ export class Player {
     if (this.broken) return;
     this.weaponIdx = (i + WEAPONS.length) % WEAPONS.length;
     this.weaponMeshes.forEach((m, k) => m.visible = k === this.weaponIdx);
-    this.leftDagger.visible = this.def.dual;
+    this.leftDagger.visible = !!this.def.dual;
     this.flame.visible = !this.def.dual;
     this.trailR.setColor(this.def.color);
     this.prevR = []; this.prevL = [];
@@ -184,8 +185,12 @@ export class Player {
       if (k === 'KeyR') this.tryRage();
       if (k === 'Space') { this.trySkill(); e.preventDefault(); }
       if (k === 'ShiftLeft' || k === 'ShiftRight') this.tryDash(this.moveInput());
+      if (k === 'KeyG') this.game.powers.grab('L');
+      if (k === 'KeyT') this.game.powers.throwWeapon();
+      if (k === 'KeyV') this.game.powers.push();
+      if (k === 'KeyB') this.game.gore.toggle();
     });
-    addEventListener('keyup', e => this.keys.delete(e.code));
+    addEventListener('keyup', e => { this.keys.delete(e.code); if (e.code === 'KeyG') this.game.powers.release('L'); });
     dom.addEventListener('mousedown', e => {
       if (!this.game.running) return;
       if (document.pointerLockElement !== dom) { try { const r = dom.requestPointerLock(); r && r.catch && r.catch(() => {}); } catch (err) {} }
@@ -221,8 +226,12 @@ export class Player {
     this.mana = Math.min(this.maxMana, this.mana + dt * (this.rageT > 0 ? 11 : 6));
     this.castAnim = Math.max(0, this.castAnim - dt * 4);
     const curW = this.weaponMeshes[this.weaponIdx];
-    curW.visible = this.weaponHidden <= 0 && !this.broken;
-    if (this.def.dual) this.leftDagger.visible = !this.broken;
+    curW.visible = this.weaponHidden <= 0 && !this.broken && !this.weaponOut && !this.handBusyR;
+    // кровь на клинке постепенно стекает
+    this.bloody = Math.max(0, this.bloody - dt * 0.12);
+    const bk = g.gore && g.gore.enabled ? this.bloody : 0;
+    for (const m of [curW, this.leftDagger]) if (m.material && m.material.color) m.material.color.setRGB(1, 1 - bk * 0.55, 1 - bk * 0.55);
+    if (this.def.dual) this.leftDagger.visible = !this.broken && !(g.powers && g.powers.holding('L'));
 
     let move = new THREE.Vector3();
     let barrierHeld = false;
@@ -283,8 +292,8 @@ export class Player {
     const bob = Math.sin(this.game.time * 2) * 0.01;
     this.deskR.position.copy(idlePos).add(tmp.set(0, bob, 0)); this.deskR.quaternion.copy(idleQ);
     // левая рука
-    this.deskL.position.set(-0.4, -0.36 + bob, -0.55 - this.castAnim * 0.25);
-    this.deskL.rotation.set(0.3 + this.castAnim * 0.4, 0, 0, 'YXZ');
+    this.deskL.position.set(-0.36, -0.34 + bob, -0.52 - this.castAnim * 0.25);
+    this.deskL.rotation.set(0.85 + this.castAnim * 0.3, 0.15, 0, 'YXZ'); // кулак на ребре, большой палец вверх
     if (d.dual) { this.deskL.position.set(-idlePos.x, idlePos.y + bob, idlePos.z); this.deskL.quaternion.copy(idleQ); }
     if (this.swing.t >= 0) {
       this.swing.t += dt / (d.dur / (this.rageT > 0 ? 1.3 : 1));
@@ -300,12 +309,16 @@ export class Player {
   sampleWeapons(dt) {
     const g = this.game, d = this.def;
     this.parryPts.length = 0;
-    const hidden = this.weaponHidden > 0 || this.broken;
+    const hidden = this.weaponHidden > 0 || this.broken || this.weaponOut || this.handBusyR;
     const hands = [['R', this.holdR, this.prevR, this.trailR]];
     if (d.dual) hands.push(['L', this.holdL, this.prevL, this.trailL]);
     else { this.trailL.push(this.holdL.getWorldPosition(tmp), tmp, 0); }
     for (const [hk, hold, prev, trail] of hands) {
-      let active = !hidden;
+      const hiddenH = hk === 'R' ? hidden : (this.weaponHidden > 0 || this.broken || g.powers.holding('L'));
+      let active = !hiddenH, tipVel = null;
+      const bladeA = hold.localToWorld(new THREE.Vector3(...d.hits[0].slice(0, 3)));
+      const bladeB = hold.localToWorld(new THREE.Vector3(...d.hits[d.hits.length - 1].slice(0, 3)));
+      const cut = d.id === 'hammer' ? null : { a: bladeA, b: bladeB.clone().addScaledVector(bladeB.clone().sub(bladeA).normalize(), 0.1) };
       if (!this.vr) { const k = this.swing.t; active = active && this.swing.hand === hk && k >= d.hitWindow[0] && k <= d.hitWindow[1]; }
       let maxSpeed = 0;
       d.hits.forEach((h, i) => {
@@ -315,7 +328,8 @@ export class Player {
         const vel = pv ? wp.clone().sub(pv) : new THREE.Vector3();
         prev[i] = wp.clone();
         maxSpeed = Math.max(maxSpeed, speed);
-        if (hidden) return;
+        if (i === d.hits.length - 1) tipVel = vel;
+        if (hiddenH) return;
         if (speed > 2.5) this.parryPts.push(wp.clone());
         if (!active || speed < d.minSpeed) return;
         for (const e of g.targets()) {
@@ -331,7 +345,7 @@ export class Player {
             const k = Math.min(1.5, Math.max(0.55, speed / d.ref));
             const crit = speed > d.ref * 1.5;
             const dmg = d.dmg * k * this.dmgMult * (crit ? 1.5 : 1);
-            g.hitEnemy(e, dmg, vel.lengthSq() > 1e-6 ? vel : this.forwardFlat(), (d.heavy ? 5 : 3) * k, { src: 'melee', crit, heavy: d.heavy, at: wp.clone() });
+            g.hitEnemy(e, dmg, vel.lengthSq() > 1e-6 ? vel : this.forwardFlat(), (d.heavy ? 5 : 3) * k, { src: 'melee', crit, heavy: d.heavy, at: wp.clone(), cut });
             g.haptic(hk, d.heavy ? 1 : 0.6, d.heavy ? 90 : 50);
           }
         }
@@ -344,10 +358,12 @@ export class Player {
           g.sfx.boom(); g.shake(0.2); g.haptic('R', 1, 150);
         }
       });
+      // клинок режет лежащие тела
+      if (active && cut && g.gore && maxSpeed > d.minSpeed * 1.2 && tipVel) g.gore.cutCorpses(cut.a, cut.b, tipVel.clone().setLength(4), 0.8);
       // след
       const b = hold.localToWorld(tmp.set(...d.trail[0])).clone(), t = hold.localToWorld(tmp.set(...d.trail[1])).clone();
-      trail.push(b, t, hidden ? 0 : Math.min(1, Math.max(0, (maxSpeed - 2) / 6)));
-      if (!hidden && maxSpeed > 7 && Math.random() < 0.5) g.fx.particles.spawn(t, tmp.set(0, 0, 0), d.color, 0.15, 0.3, { star: true });
+      trail.push(b, t, hiddenH ? 0 : Math.min(1, Math.max(0, (maxSpeed - 2) / 6)));
+      if (!hiddenH && maxSpeed > 7 && Math.random() < 0.5) g.fx.particles.spawn(t, tmp.set(0, 0, 0), d.color, 0.15, 0.3, { star: true });
     }
     this.trailR.update(dt); this.trailL.update(dt);
   }

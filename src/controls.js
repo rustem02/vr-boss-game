@@ -7,12 +7,13 @@ export const VR_LAYOUT = {
   right: {
     title: 'Правый контроллер',
     rows: [
-      ['Взмах рукой', 'удар оружием'],
+      ['Взмах рукой', 'удар, режет тела'],
       ['Курок', 'приём оружия'],
-      ['Хват', 'рык'],
+      ['Хват', 'схватить и бросить'],
       ['A', 'следующее оружие'],
-      ['B', 'предыдущее оружие'],
+      ['B', 'метнуть оружие'],
       ['Стик ← →', 'поворот на 30°'],
+      ['Стик ↑ / ↓', 'рык / ярость'],
       ['Клик стика', 'тёмный рывок'],
     ],
   },
@@ -20,11 +21,12 @@ export const VR_LAYOUT = {
     title: 'Левый контроллер',
     rows: [
       ['Курок', 'заклинание'],
-      ['Хват (держать)', 'барьер'],
+      ['Хват', 'схватить / телекинез'],
       ['X', 'сменить заклинание'],
-      ['Y', 'ярость'],
+      ['Y (нажать)', 'толчок'],
+      ['Y (держать)', 'барьер'],
       ['Стик', 'ходьба'],
-      ['Клик стика', 'показать / скрыть подсказки'],
+      ['Клик стика', 'подсказки'],
     ],
   },
 };
@@ -89,11 +91,11 @@ export class VrControls {
   constructor(game) {
     this.game = game;
     this.cards = {
-      left: panel(640, 470, 0.17, (c, w, h) => drawCard(c, w, h, 'left')),
-      right: panel(640, 520, 0.17, (c, w, h) => drawCard(c, w, h, 'right')),
+      left: panel(640, 520, 0.17, (c, w, h) => drawCard(c, w, h, 'left')),
+      right: panel(640, 570, 0.17, (c, w, h) => drawCard(c, w, h, 'right')),
     };
     for (const s of ['left', 'right']) this.cards[s].mesh.visible = false;
-    this.board = panel(1600, 760, 2.0, drawBoard);
+    this.board = panel(1600, 830, 2.0, drawBoard);
     this.board.mesh.visible = false;
     this.boardMode = 'title';
     game.scene.add(this.board.mesh);

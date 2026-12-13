@@ -36,6 +36,8 @@ export class Enemy {
     this.strafe = Math.random() < 0.5 ? -1 : 1;
     this.hitCd = new Map();
     this.spin = new THREE.Vector3();
+    // расчленение, захват и бросок
+    this.severed = new Set(); this.held = false; this.thrown = false; this.bleed = 0; this.crippled = false; this.disarmed = false; this.dripT = 0;
     if (Math.random() < 0.35) game.fx.text(this.headPos(), pick(BARKS[type]), { bubble: true, size: 0.28, life: 1.6, follow: this.root, off: 1.2 });
   }
   headPos(v = new THREE.Vector3()) { return v.copy(this.root.position).setY(this.root.position.y + 0.72); }
@@ -59,16 +61,71 @@ export class Enemy {
     this.dead = true; this.deadT = 0;
     this.vel.y = Math.max(this.vel.y, 2.5 + force * 0.3);
     this.spin.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
-    if (Math.random() < 0.45) this.game.fx.text(this.headPos(), pick(DEATH), { bubble: true, size: 0.26, life: 1.3, rise: 0.4 });
+    if (Math.random() < 0.45 && !this.severed.has('head')) this.game.fx.text(this.headPos(), pick(DEATH), { bubble: true, size: 0.26, life: 1.3, rise: 0.4 });
+    this.held = false;
     this.game.onKill(this);
+    if (this.game.gore) this.game.gore.adoptCorpse(this);
+  }
+  // отрубленная конечность у живого врага
+  onSever(key) {
+    const g = this.game;
+    this.bleed += key === 'shinL' || key === 'shinR' || key === 'foreL' || key === 'foreR' ? 2.5 : 4;
+    if (key === 'head' || key === 'torso') { if (!this.dead) { this.hp = 0; this.die(new THREE.Vector3(0, 0, 0), 2); } return; }
+    if (key === 'armR' || key === 'foreR') {
+      this.disarmed = true; this.attacking = -1; this.anim.attack = 0;
+      g.fx.text(this.headPos(), pick(['Моя рука-а-а!', 'Где мой меч?!', 'Не-е-ет!']), { bubble: true, size: 0.26, life: 1.2, follow: this.root, off: 1.2 });
+    }
+    if (key.startsWith('leg') || key.startsWith('shin')) {
+      this.crippled = true;
+      if (Math.random() < 0.6) g.fx.text(this.headPos(), pick(['Мои ноги!', 'Помогите!', 'Пощади!']), { bubble: true, size: 0.26, life: 1.2, follow: this.root, off: 0.9 });
+    }
+    this.stun = Math.max(this.stun, 0.8);
   }
   physics(dt) {
     const p = this.root.position;
     p.addScaledVector(this.vel, dt);
     if (p.y > 0 || this.vel.y > 0) this.vel.y -= 14 * dt;
-    if (p.y <= 0) { p.y = 0; if (this.vel.y < 0) this.vel.y = 0; const f = Math.max(0, 1 - 8 * dt); this.vel.x *= f; this.vel.z *= f; }
+    if (this.thrown && !this.dead) this.thrownHits();
+    if (p.y <= 0) {
+      p.y = 0;
+      const impact = -this.vel.y;
+      if (this.thrown) {
+        this.thrown = false;
+        const sp = Math.max(impact, Math.hypot(this.vel.x, this.vel.z) * 0.6);
+        if (sp > 5 && !this.dead) {
+          const g = this.game;
+          g.gore && g.gore.splat(this.center(), Math.min(1.3, sp / 9));
+          g.sfx.thud(Math.min(1, sp / 12));
+          g.hitEnemy(this, (sp - 3) * 4 * g.player.dmgMult, this.vel.clone(), 1, { src: 'throw', stun: 1.2, lift: 1.5, quiet: false });
+        }
+      }
+      if (this.vel.y < 0) this.vel.y = 0; const f = Math.max(0, 1 - 8 * dt); this.vel.x *= f; this.vel.z *= f; }
     const r = Math.hypot(p.x, p.z);
     if (r > ARENA_R + 3) { p.x *= (ARENA_R + 3) / r; p.z *= (ARENA_R + 3) / r; }
+    if (this.thrown && r > ARENA_R - 0.3) { // удар о стену арены
+      const sp = Math.hypot(this.vel.x, this.vel.z);
+      p.x *= (ARENA_R - 0.3) / r; p.z *= (ARENA_R - 0.3) / r;
+      if (sp > 5 && !this.dead) { const g = this.game; g.gore && g.gore.splat(this.center(), 0.8); g.sfx.thud(1); g.hitEnemy(this, sp * 3 * g.player.dmgMult, this.vel.clone().negate(), 1, { src: 'throw', stun: 1.2 }); }
+      this.vel.x *= -0.3; this.vel.z *= -0.3;
+    }
+  }
+  // летящий брошенный враг сбивает других
+  thrownHits() {
+    const g = this.game, sp = this.vel.length();
+    if (sp < 4) return;
+    const c = this.center(tmp2);
+    this.thrownSet = this.thrownSet || new Set();
+    for (const o of g.targets()) {
+      if (o === this || o.dead || o.held || this.thrownSet.has(o)) continue;
+      if (o.center(tmp).distanceTo(c) < 0.6) {
+        this.thrownSet.add(o);
+        g.hitEnemy(o, sp * 2.5 * g.player.dmgMult, this.vel.clone(), Math.min(8, sp * 0.6), { src: 'throw', lift: 3, stun: 1.4 });
+        g.hitEnemy(this, sp * 1.5 * g.player.dmgMult, this.vel.clone().negate(), 1, { src: 'throw', quiet: true });
+        g.fx.text(c.clone().setY(c.y + 0.5), 'Страйк!', { color: '#ffb0ff', size: 0.24, life: 0.7 });
+        g.sfx.thud(1);
+        if (this.dead) return;
+      }
+    }
   }
   update(dt) {
     const g = this.game, a = this.anim;
@@ -79,17 +136,30 @@ export class Enemy {
     for (const [k, v] of this.hitCd) { if (v - dt <= 0) this.hitCd.delete(k); else this.hitCd.set(k, v - dt); }
     if (this.dead) {
       this.deadT += dt;
-      this.physics(dt);
-      this.ch.body.rotation.x += this.spin.x * dt; this.ch.body.rotation.z += this.spin.z * dt;
+      if (!this.corpse) { this.physics(dt); this.ch.body.rotation.x += this.spin.x * dt; this.ch.body.rotation.z += this.spin.z * dt; }
       if (this.deadT > 0.9 && !this.gone) {
         this.gone = true;
-        const c = this.center();
-        g.fx.particles.burst(c, 30, 0xb060ff, 3, 0.18, 0.7, { star: true });
-        g.fx.particles.burst(c, 12, 0xffffff, 2, 0.1, 0.5);
+        const c = this.corpse ? this.corpse.center() : this.center();
+        g.fx.particles.burst(c, 22, 0xb060ff, 2.5, 0.16, 0.7, { star: true, up: 1 });
         g.sfx.pop();
-        g.spawnSoul(c);
-        g.scene.remove(this.root);
+        if (!this.escaped) g.spawnSoul(c);
+        if (!this.corpse) g.scene.remove(this.root); // тело остаётся на арене (его можно резать и бросать)
       }
+      return;
+    }
+    // кровотечение из культей
+    if (this.bleed > 0) {
+      this.hp -= this.bleed * dt;
+      this.dripT -= dt;
+      if (this.dripT <= 0 && g.gore) { this.dripT = 0.12; g.gore.spray(this.center(tmp2), tmp.set(0, -1, 0), 2, 1, 0.5, 0.04); }
+      if (this.hp <= 0) { this.die(tmp.set(0, 0, 0), 1); return; }
+    }
+    // враг в руке Повелителя: дёргается, ничего не может
+    if (this.held) {
+      a.hurt = 0.6 + Math.sin(a.t * 20) * 0.3; this.stun = 1; this.attacking = -1; a.attack = 0;
+      a.walkPhase += dt * 25; a.walkAmp = 1;
+      animate(this.ch, a);
+      this.ch.body.rotation.z = Math.sin(a.t * 9) * 0.3;
       return;
     }
     const boss = g.bossPos;
@@ -100,10 +170,20 @@ export class Enemy {
     this.root.rotation.y = Math.atan2(tmp.x, tmp.z);
     this.stun -= dt;
     let moving = 0;
+    this.ch.body.rotation.z = 0;
+    if (this.disarmed) this.root.rotation.y += Math.PI; // отворачивается и бежит
     if (this.stun <= 0 && !this.airborne && g.allowEnemies) {
-      const want = this.range;
+      const want = this.disarmed ? 99 : this.range;
       const move = tmp2.set(0, 0, 0);
-      if (dist > want + 0.25) move.copy(tmp);
+      if (this.disarmed) {
+        move.set(-p.x * 0.2, 0, GATE_Z - p.z).normalize();
+        if (p.z < GATE_Z + 0.8 && Math.abs(p.x) < 2.5) { // сбежал через ворота
+          this.dead = true; this.gone = true; this.escaped = true; this.deadT = 2;
+          g.fx.text(this.headPos(), 'Сбежал!', { color: '#ffd0d0', size: 0.25, life: 1 });
+          g.scene.remove(this.root);
+          return;
+        }
+      } else if (dist > want + 0.25) move.copy(tmp);
       else if (dist < want - 0.6 && this.type !== 'warrior') move.copy(tmp).negate();
       else if (this.type !== 'warrior') move.set(-tmp.z * this.strafe * 0.5, 0, tmp.x * this.strafe * 0.5);
       // расталкивание
@@ -113,13 +193,13 @@ export class Enemy {
         if (d2 < 0.36 && d2 > 1e-4) { const d = Math.sqrt(d2); move.x += dx / d * (0.6 - d) * 3; move.z += dz / d * (0.6 - d) * 3; }
       }
       if (this.attacking >= 0) move.multiplyScalar(0.15);
-      const sp = this.def.speed * g.difficulty;
+      const sp = this.def.speed * g.difficulty * (this.crippled ? 0.3 : 1) * (this.disarmed ? 0.9 : 1);
       if (move.lengthSq() > 0.01) { p.addScaledVector(move, sp * dt); moving = Math.min(1, move.length()); }
       const r = Math.hypot(p.x, p.z);
       if (r > ARENA_R && p.z > GATE_Z + 0.5) { p.x *= ARENA_R / r; p.z *= ARENA_R / r; }
       // атака
       this.atkT -= dt;
-      if (this.attacking < 0 && this.atkT <= 0 && dist < want + 0.7) {
+      if (this.attacking < 0 && this.atkT <= 0 && dist < want + 0.7 && !this.disarmed) {
         this.attacking = 0;
         a.attack = 0.001;
       }
@@ -136,6 +216,8 @@ export class Enemy {
     this.physics(dt);
     a.walkPhase += dt * 11 * moving; a.walkAmp += (moving - a.walkAmp) * Math.min(1, dt * 8);
     animate(this.ch, a);
+    if (this.crippled) { this.ch.body.position.y = -0.3; this.ch.body.rotation.x = 1.1; } // ползёт
+    else this.ch.body.rotation.x = 0;
   }
   fire(dist) {
     const g = this.game;
@@ -378,7 +460,7 @@ export class Hero {
     if (r > ARENA_R) { p.x *= ARENA_R / r; p.z *= ARENA_R / r; }
     a.walkPhase += dt * 14 * moving; a.walkAmp += (moving - a.walkAmp) * Math.min(1, dt * 8);
     animate(this.ch, a);
-    if (this.state === 'kneel') { this.ch.parts.torso.rotation.x = 0.7; this.ch.parts.legL.rotation.x = -1.4; this.ch.body.position.y = -0.18; }
+    if (this.state === 'kneel') { const P = this.ch.parts; P.torso.rotation.x = 0.7; P.legL.rotation.x = -1.4; if (P.shinL) { P.shinL.rotation.x = 1.5; P.legR.rotation.x = 0.1; P.shinR.rotation.x = 1.4; } this.ch.body.position.y = -0.18; }
   }
   dispose() { this.game.scene.remove(this.root); }
 }
