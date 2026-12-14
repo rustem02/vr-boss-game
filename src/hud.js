@@ -31,7 +31,7 @@ export class Hud {
     const wl = $('weapons'); if (!wl) return;
     wl.innerHTML = WEAPONS.map((w, i) => `<div class="slot" id="w${i}"><b>${w.key}</b><span>${w.name}</span></div>`).join('');
     $('spells').innerHTML = SPELLS.map((s, i) => `<div class="slot sp" id="s${i}"><span>${s.name}</span><i>${s.cost}</i></div>`).join('');
-    const ab = [['skill', 'Пробел', 'Приём оружия'], ['dash', 'Shift', 'Тёмный рывок'], ['roar', 'F', 'Рык'], ['rage', 'R', 'Ярость'], ['clap', 'Z', 'Хлопок'], ['big', 'ЛКМ+ПКМ', 'Мощная магия'], ['barrier', 'E', 'Щит']];
+    const ab = [['skill', 'Пробел', 'Приём оружия'], ['dash', 'Shift', 'Тёмный рывок'], ['roar', 'F', 'Рык'], ['rage', 'R', 'Ярость'], ['clap', 'Z', 'Хлопок'], ['big', 'ЛКМ+ПКМ', 'Мощная магия'], ['barrier', 'E', 'Щит'], ['rune', 'H', 'Руна (рисовать)']];
     $('abilities').innerHTML = ab.map(([id, k, n]) => `<div class="ab" id="ab-${id}"><b>${k}</b><span>${n}</span><em></em></div>`).join('');
   }
   toast(t) { this.bannerState.toast = t; this.toastT = 1.6; const el = $('toast'); if (el) { el.textContent = t; el.classList.add('on'); } this.bannerDirty = true; }

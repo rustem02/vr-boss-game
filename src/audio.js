@@ -94,6 +94,9 @@ export class Sfx {
   whoosh() { if (!this.playR(['SWSH_Swoosh_OS_01', 'SWSH_Swoosh_OS_02'], 0.6, 0.6, 0.8)) this.noiseHit(900, 0.7, 0.4, 0.25, 'bandpass', 3); }
   force() { this.tone(160, 0.5, 0.3, 'sawtooth', 0.4); this.noiseHit(700, 0.5, 0.5, 0.4, 'lowpass', 0.3); this.playR(['MAGSpel_MagicSpell_OS_02'], 0.7, 0.5, 0.6); this.playR('SWSH_Swoosh_OS_01', 0.6, 0.6, 0.7); }
   shatter() { if (!this.playR('GLASBrk_GlassBottleBreak_OS_01', 0.7, 0.8, 1.2)) for (let i = 0; i < 6; i++) this.tone(1500 + Math.random() * 2500, 0.4, 0.1, 'triangle', 0.7, i * 0.03); this.noiseHit(5000, 1, 0.5, 0.25); }
+  // оружие собирается из частиц / рассыпается
+  forge() { this.play('UIMisc_Powerup_OS_02', 0.32, 1.6 + Math.random() * 0.2); this.tone(520, 0.25, 0.06, 'sine', 2.2); }
+  unforge() { this.playR(['MAGSpel_MagicSpell_OS_01', 'MAGSpel_MagicSpell_OS_02'], 0.22, 1.5, 1.8); this.tone(900, 0.3, 0.05, 'sine', 0.4); }
   chargeFull(big) { this.play('UIMisc_Powerup_OS_01', big ? 0.7 : 0.35, big ? 0.8 : 1.3); }
   // Удар по предмету и его разрушение — звук по материалу
   impact(mat, vol = 0.6) { const M = MAT[mat] || MAT.stone; this.playR(M.hit, 0.2 + 0.6 * vol, M.rate[0], M.rate[1]); }

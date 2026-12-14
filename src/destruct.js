@@ -169,7 +169,7 @@ export class Destruct {
     const vol = o.vol || volOf(bb);
     let r = 0; for (let i = 0; i < pos.length; i += 3) r = Math.max(r, Math.hypot(pos[i] - bb.c[0], pos[i + 1] - bb.c[1], pos[i + 2] - bb.c[2]));
     const hp = o.hp ?? Math.round(M.hp * Math.max(0.3, Math.cbrt(vol / 0.12)));
-    const B = { mesh, pos, col, mat: o.mat || 'stone', M, hp, maxHp: hp, vol, center: new THREE.Vector3(...bb.c), r, debris: o.debris || null,
+    const B = { mesh, pos, col, mat: o.mat || 'stone', M, hp, maxHp: hp, vol, center: new THREE.Vector3(...bb.c), r, debris: o.debris || null, box: o.box ? bb : null, grid: o.grid || null,
       onBreak: o.onBreak || null, world: !o.debris, marks: [], cd: new Map(), burn: 0, planes: o.planes || [], depth: o.depth || 0, falls: o.falls || [], original: !o.debris && !o.shard };
     if (B.debris) B.debris.breakable = B;
     this.list.push(B);
@@ -184,25 +184,87 @@ export class Destruct {
   // ---------- общие попадания ----------
   // Ближайший объект к отрезку a-b (для клинка, луча) в пределах rad
   *alongSeg(a, b, rad) {
+    this.wake(gi => { const d = segPoint(a, b, gi.c); return d.dist < gi.r + rad && boxDist(gi, d.p) < rad + 0.02 ? d.p : null; });
     for (const B of this.list) {
       if (!this.hittable(B)) continue;
       const c = this.worldCenter(B, tmp3);
       const d = segPoint(a, b, c);
-      if (d.dist < B.r + rad) yield { B, at: d.p };
+      if (d.dist >= B.r + rad) continue;
+      if (B.box && this.boxGap(B, d.p) > rad + 0.02) continue;
+      yield { B, at: d.p };
     }
   }
   hitSphere(p, r) {
+    this.wake(gi => gi.c.distanceTo(p) < gi.r + r && boxDist(gi, p) < r ? p : null);
     for (const B of this.list) {
       if (!this.hittable(B)) continue;
+      if (B.box) { if (this.boxGap(B, p) < r) return B; continue; }
       if (this.worldCenter(B, tmp3).distanceTo(p) < B.r * 0.85 + r) return B;
     }
     return null;
+  }
+  // расстояние от точки до плоского «ящика» (стены, плиты потолка) — для них сфера слишком груба
+  boxGap(B, p) {
+    const l = B.mesh.worldToLocal(tmp2.copy(p)), bb = B.box;
+    const dx = Math.max(0, Math.abs(l.x - bb.c[0]) - bb.s[0] / 2), dy = Math.max(0, Math.abs(l.y - bb.c[1]) - bb.s[1] / 2), dz = Math.max(0, Math.abs(l.z - bb.c[2]) - bb.s[2] / 2);
+    return Math.hypot(dx, dy, dz);
+  }
+
+  // ---------- сетки (стены, потолок): тысячи плит одним InstancedMesh, настоящий меш появляется только при попадании ----------
+  // items: [{ pos: Vector3, quat: Quaternion }], size: [w, h, d]
+  addGrid(o) {
+    const { items, size, mat, color, matName = 'stone', hp, scene, map } = o;
+    const geo = new THREE.BoxGeometry(...size);
+    const material = mat;
+    const inst = new THREE.InstancedMesh(geo, material, items.length);
+    const m4 = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1);
+    const half = new THREE.Vector3(...size).multiplyScalar(0.5);
+    const G = { inst, geo, material, matName, hp, color: new THREE.Color(color), items: [], size, outline: o.outline ?? 0.03, tag: o.tag || 'grid' };
+    items.forEach((it, i) => {
+      m4.compose(it.pos, it.quat, one); inst.setMatrixAt(i, m4);
+      G.items.push({ i, c: it.pos.clone(), q: it.quat.clone(), qi: it.quat.clone().invert(), half, r: half.length(), live: true, G });
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    scene.add(inst);
+    if (G.outline > 0) {
+      const ol = new THREE.InstancedMesh(smoothBox(geo), outlineInst(G.outline), items.length);
+      ol.instanceMatrix = inst.instanceMatrix; ol.frustumCulled = false; ol.raycast = () => {};
+      scene.add(ol); G.ol = ol;
+    }
+    inst.frustumCulled = false;
+    // данные для разрушения — одни на всю сетку
+    const tmpMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: G.color }));
+    G.data = prepGeo(tmpMesh);
+    this.grids = this.grids || []; this.grids.push(G);
+    return G;
+  }
+  // будит плиты, которых коснулось попадание: test(item) -> точка или null
+  wake(test) {
+    if (!this.grids) return;
+    for (const G of this.grids) for (const it of G.items) {
+      if (!it.live) continue;
+      if (test(it)) this.materialize(it);
+    }
+  }
+  materialize(it) {
+    const G = it.G; it.live = false;
+    const m4 = new THREE.Matrix4().makeScale(0, 0, 0);
+    G.inst.setMatrixAt(it.i, m4); G.inst.instanceMatrix.needsUpdate = true;
+    const mesh = new THREE.Mesh(G.geo, G.material);
+    if (G.outline > 0) { const o = new THREE.Mesh(smoothBox(G.geo), outlineMat0(G.outline)); o.raycast = () => {}; mesh.add(o); }
+    mesh.position.copy(it.c); mesh.quaternion.copy(it.q);
+    this.game.scene.add(mesh); mesh.updateMatrixWorld(true);
+    const B = this.add(mesh, { mat: G.matName, hp: G.hp, data: G.data, box: true, grid: it });
+    B.onReset = null;
+    it.B = B;
+    return B;
   }
 
   // Удар оружием. Возвращает true, если что-то задели.
   weapon(a, b, vel, speed, def, key, mult = 1) {
     let any = false;
-    const blunt = def.id === 'hammer';
+    const blunt = !!def.blunt;
     for (const { B, at } of [...this.alongSeg(a, b, 0.08)]) {
       if ((B.cd.get(key) || 0) > 0) continue;
       if (!this.surface(B, at)) continue;
@@ -241,10 +303,11 @@ export class Destruct {
   blast(center, radius, dmg, o = {}) {
     if (o.src !== 'roar' && o.src !== 'clap' && dmg >= 18 && center.y < 1.6) this.floorMark('scorch', center, Math.min(1.5, radius * 0.3 + dmg * 0.006));
     if (o.crater) this.floorMark('crack', center, o.crater);
+    this.wake(gi => gi.c.distanceTo(center) < gi.r + radius && boxDist(gi, center) < radius ? center : null);
     for (const B of [...this.list]) {
       if (!this.hittable(B)) continue;
       const c = this.worldCenter(B, new THREE.Vector3());
-      const d = c.distanceTo(center) - B.r * 0.7;
+      const d = B.box ? this.boxGap(B, center) : c.distanceTo(center) - B.r * 0.7;
       if (d > radius) continue;
       const k = o.falloff === false ? 1 : 1 - 0.5 * Math.max(0, d) / radius;
       const dir = c.clone().sub(center); if (dir.lengthSq() < 1e-4) dir.set(0, 1, 0); dir.normalize();
@@ -555,6 +618,31 @@ export class Destruct {
     this.markCount = 0;
     for (const k in this.floor) { this.floor[k].m.count = 0; this.floor[k].next = 0; }
   }
+}
+
+// расстояние от точки до плиты сетки
+const _bl = new THREE.Vector3();
+function boxDist(it, p) {
+  _bl.subVectors(p, it.c).applyQuaternion(it.qi);
+  return Math.hypot(Math.max(0, Math.abs(_bl.x) - it.half.x), Math.max(0, Math.abs(_bl.y) - it.half.y), Math.max(0, Math.abs(_bl.z) - it.half.z));
+}
+const _sb = new WeakMap();
+function smoothBox(geo) { if (!_sb.has(geo)) _sb.set(geo, outlineFor(geo)); return _sb.get(geo); }
+const _om = {};
+function outlineMat0(w) {
+  if (_om[w]) return _om[w];
+  return (_om[w] = new THREE.ShaderMaterial({
+    uniforms: { w: { value: w }, c: { value: new THREE.Color(0x14081c) } },
+    vertexShader: 'uniform float w; void main(){ vec3 p = position + normalize(normal) * w; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }',
+    fragmentShader: 'uniform vec3 c; void main(){ gl_FragColor = vec4(c, 1.0); }', side: THREE.BackSide }));
+}
+const _oi = {};
+function outlineInst(w) {
+  if (_oi[w]) return _oi[w];
+  return (_oi[w] = new THREE.ShaderMaterial({
+    uniforms: { w: { value: w }, c: { value: new THREE.Color(0x14081c) } },
+    vertexShader: 'uniform float w; void main(){ vec3 p = position + normalize(normal) * w; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.0); }',
+    fragmentShader: 'uniform vec3 c; void main(){ gl_FragColor = vec4(c, 1.0); }', side: THREE.BackSide }));
 }
 
 function segPoint(a, b, p) {

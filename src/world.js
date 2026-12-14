@@ -4,6 +4,7 @@ import { toon, mesh, canvasTex, PURPLE } from './toon.js';
 
 export const ARENA_R = 11.5;
 export const GATE_Z = -11;
+export const CEIL_Y = 12;
 export const START = new THREE.Vector3(0, 0, 4.5);
 
 function floorTex() {
@@ -69,10 +70,60 @@ export function buildWorld(scene, fx) {
   rune.rotation.x = -Math.PI / 2; rune.position.set(START.x, 0.02, START.z);
   scene.add(rune);
 
-  const wt = wallTex(); wt.wrapS = wt.wrapT = THREE.RepeatWrapping; wt.repeat.set(8, 2);
-  const wall = new THREE.Mesh(new THREE.CylinderGeometry(ARENA_R + 6, ARENA_R + 6, 12, 48, 1, true), toon(0xffffff, { map: wt, side: THREE.BackSide }));
-  wall.position.y = 6;
-  scene.add(wall);
+  // Стены и потолок — из отдельных плит, каждую можно разбить (см. destruct.addGrid).
+  // За стеной — тёмная пещера с кристаллами, над потолком — звёздное небо.
+  const WALL_R = ARENA_R + 6, COLS = 48, ROWS = 8, ROW_H = 1.5, CEIL_Y = ROWS * ROW_H;
+  const slabW = 2 * Math.PI * (WALL_R + 0.25) / COLS;
+  const bt = canvasTex(256, 128, (c, w, h) => {
+    c.fillStyle = '#1d1626'; c.fillRect(0, 0, w, h);
+    const bw = w / 4, bh = h / 4;
+    for (let y = 0; y < 4; y++) for (let x = -1; x < 5; x++) {
+      const off = (y % 2) * bw / 2;
+      c.fillStyle = `hsl(270, 16%, ${21 + Math.random() * 8}%)`;
+      c.fillRect(x * bw + off + 2, y * bh + 2, bw - 4, bh - 4);
+    }
+  });
+  const slabMat = toon(0xffffff, { map: bt });
+  const wallItems = [];
+  for (let r = 0; r < ROWS; r++) for (let i = 0; i < COLS; i++) {
+    const a = (i + (r % 2) * 0.5) / COLS * Math.PI * 2;
+    const pos = new THREE.Vector3(Math.sin(a) * (WALL_R + 0.25), r * ROW_H + ROW_H / 2, Math.cos(a) * (WALL_R + 0.25));
+    const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a);
+    wallItems.push({ pos, quat });
+  }
+  const ct = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = '#17111f'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#2a2134'; c.fillRect(6, 6, w - 12, h - 12);
+    c.strokeStyle = 'rgba(10,4,16,0.8)'; c.lineWidth = 3;
+    for (let i = 0; i < 6; i++) { c.beginPath(); let x = Math.random() * w, y = Math.random() * h; c.moveTo(x, y); for (let k = 0; k < 4; k++) { x += (Math.random() - 0.5) * 50; y += (Math.random() - 0.5) * 50; c.lineTo(x, y); } c.stroke(); }
+  });
+  const ceilMat = toon(0xffffff, { map: ct });
+  const ceilItems = [], TILE = 2.6;
+  for (let x = -7; x <= 7; x++) for (let z = -7; z <= 7; z++) {
+    const px = x * TILE, pz = z * TILE;
+    if (Math.hypot(px, pz) > WALL_R + 0.6) continue;
+    ceilItems.push({ pos: new THREE.Vector3(px, CEIL_Y + 0.3, pz), quat: new THREE.Quaternion() });
+  }
+  const grids = [
+    { tag: 'wall', items: wallItems, size: [slabW + 0.02, ROW_H, 0.5], mat: slabMat, color: 0x3a3048, matName: 'stone', hp: 120, outline: 0.02 },
+    { tag: 'ceil', items: ceilItems, size: [TILE + 0.01, 0.6, TILE + 0.01], mat: ceilMat, color: 0x2a2134, matName: 'stone', hp: 90, outline: 0.03 },
+  ];
+  // пещера за стеной
+  const caveTex = canvasTex(1024, 256, (c, w, h) => {
+    c.fillStyle = '#0b0710'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 260; i++) { c.fillStyle = `rgba(${40 + Math.random() * 30},${25 + Math.random() * 20},${55 + Math.random() * 30},0.8)`; const x = Math.random() * w, y = Math.random() * h, r = 6 + Math.random() * 26; c.beginPath(); c.ellipse(x, y, r, r * 0.6, Math.random() * 3, 0, 7); c.fill(); }
+    for (let i = 0; i < 60; i++) { const x = Math.random() * w, y = Math.random() * h; c.fillStyle = '#c070ff'; c.shadowColor = '#b050ff'; c.shadowBlur = 12; c.beginPath(); c.moveTo(x, y - 8); c.lineTo(x + 3, y); c.lineTo(x, y + 8); c.lineTo(x - 3, y); c.fill(); }
+  });
+  caveTex.wrapS = THREE.RepeatWrapping; caveTex.repeat.set(4, 1);
+  const cave = new THREE.Mesh(new THREE.CylinderGeometry(WALL_R + 3, WALL_R + 3, CEIL_Y + 4, 32, 1, true), new THREE.MeshBasicMaterial({ map: caveTex, side: THREE.BackSide, fog: false }));
+  cave.position.y = (CEIL_Y + 4) / 2 - 1; scene.add(cave);
+  const skyTex = canvasTex(512, 512, (c, w, h) => {
+    const g = c.createRadialGradient(256, 256, 10, 256, 256, 256); g.addColorStop(0, '#2a1050'); g.addColorStop(1, '#07030c'); c.fillStyle = g; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 400; i++) { c.fillStyle = `rgba(255,${220 + Math.random() * 35},255,${0.3 + Math.random() * 0.7})`; c.fillRect(Math.random() * w, Math.random() * h, Math.random() < 0.1 ? 2 : 1, Math.random() < 0.1 ? 2 : 1); }
+    c.fillStyle = '#f0e0ff'; c.shadowColor = '#d0a0ff'; c.shadowBlur = 30; c.beginPath(); c.arc(330, 190, 34, 0, 7); c.fill();
+  });
+  const sky = new THREE.Mesh(new THREE.CircleGeometry(60, 32), new THREE.MeshBasicMaterial({ map: skyTex, fog: false }));
+  sky.rotation.x = Math.PI / 2; sky.position.y = CEIL_Y + 14; scene.add(sky);
 
   // Колонны
   const colGeo = new THREE.CylinderGeometry(0.55, 0.65, 9, 12);
@@ -162,7 +213,7 @@ export function buildWorld(scene, fx) {
   const state = { doorOpen: 0, doorTarget: 0 };
   let tAcc = 0;
   return {
-    pillars, braziers, rune, gate, breakables,
+    pillars, braziers, rune, gate, breakables, grids, CEIL_Y,
     openGate(v) { state.doorTarget = v ? 1 : 0; },
     update(dt, time) {
       state.doorOpen += (state.doorTarget - state.doorOpen) * Math.min(1, dt * 2);

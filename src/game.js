@@ -59,6 +59,7 @@ export class Game {
     this.gore = new Gore(this);
     this.destruct = new Destruct(this);
     for (const w of this.world.breakables) { const B = this.destruct.add(w.mesh, w); B.onReset = w.onReset || null; }
+    for (const gdef of this.world.grids || []) this.destruct.addGrid({ ...gdef, scene: this.scene });
     this.powers = new Powers(this);
     this.slowmo = 0;
     this.hud = new Hud(this);
@@ -150,7 +151,7 @@ export class Game {
         out.hands[k].trig = out.hands[k].grip = false;
         if (edge(0) && h === 'right' && (this.state === 'ending' || this.state === 'title')) this.begin();
       } else {
-        out.hands[k].cycle = edge(4);     // A / X — сменить заклинание этой руки
+        out.hands[k].rune = pressed(4);   // A / X — короткое нажатие: сменить заклинание, удержание: рисовать руну
         out.hands[k].guard = pressed(5);  // B / Y — коротко толчок, удержание щит
         if (h === 'left') {
           if (Math.hypot(ax[0], ax[1]) > 0.15) {

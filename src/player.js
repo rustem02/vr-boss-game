@@ -3,7 +3,8 @@
 // стрелять магией пальца, хватать, держать телекинез и ставить щит.
 import * as THREE from 'three';
 import { chargeOrb, animateOrb, vortex } from './vfx.js';
-import { WEAPONS, buildWeaponMesh, swingPose } from './weapons.js';
+import { RuneStroke, castRune } from './runes.js';
+import { WEAPONS, LOOSE_WEAPONS, buildWeaponMesh, swingPose, setDissolve } from './weapons.js';
 import { SPELLS, BIG, castSpell, castBig, fingerTick, fingerStop, weaponSkill, aoe, clapWave } from './magic.js';
 import { Trail } from './fx.js';
 import { ARENA_R } from './world.js';
@@ -26,6 +27,13 @@ const SLOT_DEFS = [
 const BACK_SCALE = 0.55;   // на спине оружие уменьшено, в руке вырастает до полного размера
 const REACH_SLOT = 0.27, REACH_CATCH = 0.45;
 const MERGE_DIST = 0.3, MERGE_COST = 55;
+// чужое оружие воткнуто в пол арены: x, z, поворот
+const LOOSE_SPOTS = [[-8.2, 2.4, 0.4], [8.2, 2.4, 2.6], [-6, -6, -0.9], [6, -6, 4.0]];
+const DIS_T = 0.32;        // сборка / распад оружия, сек
+const STUCK_T = 4;         // столько своё брошенное оружие торчит, потом возвращается на спину
+const RECALL_CONE = 0.2;   // угол наведения для призыва оружия в руку
+const WALL_STICK = 17.3, CEIL = 11.8;
+const tipLen = d => Math.max(...d.hits.map(h => -h[2] + h[3]));
 
 function orbMesh(r, color = 0xf0d0ff) {
   const m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), new THREE.MeshBasicMaterial({ color }));
@@ -50,8 +58,8 @@ export class Player {
     const { camera, scene } = game;
     this.maxHp = 650; this.hp = this.maxHp;
     this.maxMana = 100; this.mana = this.maxMana;
-    this.cd = { dash: 0, roar: 0, rage: 0, skill: 0, clap: 0, big: 0 };
-    this.cdMax = { dash: 2.5, roar: 9, rage: 22, skill: 3.5, clap: 1.5, big: 4 };
+    this.cd = { dash: 0, roar: 0, rage: 0, skill: 0, clap: 0, big: 0, rune: 0 };
+    this.cdMax = { dash: 2.5, roar: 9, rage: 22, skill: 3.5, clap: 1.5, big: 4, rune: 1 };
     this.rageT = 0; this.broken = false; this.disabled = false; this.bloody = 0;
     this.yaw = 0; this.pitch = 0;
     this.keys = new Set(); this.mouse = { l: false, r: false }; this.wheel = 0; this.qEdge = false;
@@ -67,9 +75,15 @@ export class Player {
       const x = new THREE.Vector3(0, 0, 1).addScaledVector(z, -z.z).normalize(); // плоскость клинка прилегает к спине
       const y = new THREE.Vector3().crossVectors(z, x);
       const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-      const slot = { i, def, pos: new THREE.Vector3(...s.pos), quat, mesh, hand: null, fly: null, grow: 1, hover: 0 };
+      const slot = { i, def, pos: new THREE.Vector3(...s.pos), quat, mesh, hand: null, fly: null, grow: 1, hover: 0, dis: 0, disDir: 0 };
       this.toBody(slot);
       return slot;
+    });
+    // чужое оружие на арене
+    this.loose = LOOSE_WEAPONS.map((def, i) => {
+      const L = { i: 100 + i, def, mesh: buildWeaponMesh(def), loose: true, spot: LOOSE_SPOTS[i % LOOSE_SPOTS.length], hand: null, fly: null, grow: 1, hover: 0, dis: 0, disDir: 0 };
+      this.placeLoose(L);
+      return L;
     });
 
     this.H = { R: this.newHand('R'), L: this.newHand('L') };
@@ -104,28 +118,57 @@ export class Player {
   weaponIn(h) { const s = this.H[h].slot; return s ? s.def : null; }
 
   // ===== оружие на теле =====
-  toBody(slot) {
+  toBody(slot, form = false) {
     slot.hand = null; slot.fly = null;
     this.body.add(slot.mesh);
     slot.mesh.position.copy(slot.pos); slot.mesh.quaternion.copy(slot.quat); slot.mesh.scale.setScalar(BACK_SCALE);
     slot.mesh.visible = !this.broken;
+    slot.dis = form ? 1 : 0; slot.disDir = form ? -1 : 0; setDissolve(slot.mesh, slot.dis);
+  }
+  // чужое оружие воткнуто в пол на своём месте
+  placeLoose(L) {
+    const [x, z, yaw] = L.spot, tilt = 0.22, m = L.mesh;
+    L.hand = null; L.fly = null; L.dis = 0; L.disDir = 0; setDissolve(m, 0);
+    this.game.scene.add(m); m.scale.setScalar(1); m.visible = true;
+    const dir = new THREE.Vector3(Math.sin(tilt) * Math.cos(yaw), -Math.cos(tilt), Math.sin(tilt) * Math.sin(yaw));
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
+    m.position.set(x, 0, z).addScaledVector(dir, -(tipLen(L.def) - 0.14));
   }
   slotWorld(slot, v = new THREE.Vector3()) { return this.body.localToWorld(v.copy(slot.pos)); }
-  draw(h, slot) {
-    const H = this.H[h];
+  // how: 'back' — собрать из частиц со спины, 'catch' — поймать готовое, 'pick' — поднять чужое
+  draw(h, slot, how = 'back') {
+    const H = this.H[h], g = this.game;
     if (H.slot || slot.hand || this.broken) return;
+    const from = slot.mesh.getWorldPosition(new THREE.Vector3());
     if (slot.fly) this.flying = this.flying.filter(f => f !== slot.fly);
     slot.fly = null; slot.hand = h; H.slot = slot;
     H.hold.add(slot.mesh); slot.mesh.position.set(0, 0, 0); slot.mesh.quaternion.identity();
-    slot.grow = slot.mesh.scale.x;
+    slot.grow = 1; slot.mesh.scale.setScalar(1);
     slot.mesh.visible = true;
     H.prev = []; H.hidden = 0;
     H.trail.setColor(slot.def.color);
-    this.game.fx.particles.burst(H.hold.getWorldPosition(tmp), 14, PURPLE_HOT, 2, 0.1, 0.35, { star: true });
-    this.game.sfx.swing(false); this.game.haptic(h, 0.8, 60);
-    this.game.hud && this.game.hud.toast(slot.def.name);
+    if (slot.mesh.material.emissive) slot.mesh.material.emissive.setRGB(0, 0, 0);
+    slot.hover = 0;
+    const hp = H.hold.getWorldPosition(tmp3).clone(), P = g.fx.particles;
+    if (how === 'back') {
+      // оружие исчезает со спины и собирается в руке из потока частиц
+      slot.dis = 1; slot.disDir = -1; setDissolve(slot.mesh, 1);
+      for (let i = 0; i < 22; i++) {
+        const st = from.clone().add(tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.25));
+        const life = 0.18 + Math.random() * 0.14;
+        P.spawn(st, tmp2.subVectors(hp, st).divideScalar(life), i % 3 ? PURPLE : 0xffffff, 0.05 + Math.random() * 0.03, life, { drag: 0, star: i % 4 === 0 });
+      }
+      g.sfx.forge && g.sfx.forge();
+    } else {
+      slot.dis = 0; slot.disDir = 0; setDissolve(slot.mesh, 0);
+      P.burst(hp, 14, PURPLE_HOT, 2, 0.1, 0.35, { star: true });
+      g.sfx.clang();
+    }
+    g.haptic(h, 0.8, 60);
+    g.hud && g.hud.toast(slot.def.name);
   }
   // вернуть оружие на спину (летит назад), throwVel — бросок
+  // throwVel — бросок; без него своё оружие рассыпается и собирается на спине, чужое падает на пол
   letGo(h, throwVel) {
     const H = this.H[h], slot = H.slot; if (!slot) return;
     H.slot = null; slot.hand = null;
@@ -133,8 +176,11 @@ export class Player {
     m.updateWorldMatrix(true, false);
     m.getWorldPosition(tmp); m.getWorldQuaternion(tmpQ);
     this.game.scene.add(m); m.position.copy(tmp); m.quaternion.copy(tmpQ); m.scale.setScalar(1);
-    const f = { slot, mesh: m, def: slot.def, vel: throwVel ? throwVel.clone() : new THREE.Vector3(), t: 0, back: !throwVel, hits: new Set(), spin: slot.def.reach ? 0 : (slot.def.heavy ? 14 : 20), thrower: h };
+    const mode = throwVel ? 'throw' : slot.loose ? 'drop' : 'dis';
+    const vel = throwVel ? this.aimAssist(m.position, throwVel) : H.vel.clone().multiplyScalar(0.4);
+    const f = { slot, mesh: m, def: slot.def, vel, t: 0, mode, hits: new Set(), spin: slot.def.reach ? 0 : (slot.def.heavy ? 14 : 20), thrower: h };
     slot.fly = f; this.flying.push(f);
+    if (mode === 'dis') this.unforge(slot);
     if (throwVel) {
       this.game.sfx.whoosh(); this.game.haptic(h, 0.6, 50);
       this.game.fx.text(this.game.bossHead.clone().addScaledVector(this.forwardFlat(), 1.6), 'Бросок оружия!', { color: '#e0b0ff', size: 0.18, life: 0.5 });
@@ -149,9 +195,11 @@ export class Player {
     this.flying.length = 0; this.merge = null; this.mergeOrb.visible = false; this.stopMergeSnd();
     this.broken = false;
     for (const s of this.slots) this.toBody(s);
+    for (const L of this.loose) this.placeLoose(L);
   }
   breakWeapon() {
     if (this.broken) return;
+    for (const h of ['R', 'L']) { const S = this.H[h].slot; if (S && S.loose) this.letGo(h, null); }
     this.broken = true;
     let any = false;
     for (const s of this.slots) {
@@ -164,7 +212,7 @@ export class Player {
       if (s.fly) this.game.scene.remove(s.mesh);
       this.toBody(s); s.mesh.visible = false;
     }
-    this.flying.length = 0;
+    this.flying = this.flying.filter(f => f.slot.loose);
     this.game.sfx.shatter();
     this.game.fx.text(this.game.bossHead.clone().addScaledVector(this.forwardFlat(), 2.2), any ? 'Оружие разбито!' : 'Твоё оружие рассыпалось в прах!', { color: '#ffe080', size: 0.25, life: 1.5 });
   }
@@ -466,8 +514,8 @@ export class Player {
     if (this.broken) return;
     const same = i >= 0 && this.H.R.slot && this.H.R.slot.def === WEAPONS[i];
     for (const h of ['R', 'L']) if (this.H[h].slot) this.letGo(h, null);
-    for (const f of this.flying) if (f.back) { this.game.scene.remove(f.mesh); this.toBody(f.slot); }
-    this.flying = this.flying.filter(f => !f.back);
+    for (const f of this.flying) if (f.mode === 'dis') { this.game.scene.remove(f.mesh); this.toBody(f.slot); }
+    this.flying = this.flying.filter(f => f.mode !== 'dis');
     if (i < 0 || same) return;
     const free = this.slots.filter(s => s.def === WEAPONS[i] && !s.hand && !s.fly);
     if (!free.length) { this.game.hud.toast('Оружие ещё в полёте'); return; }
@@ -486,7 +534,7 @@ export class Player {
     const K = this.keys, wheel = this.wheel; this.wheel = 0;
     return {
       R: { trig: this.mouse.l && !this.H.R.slot, grip: false, touch: true, cycle: false, guard: false, raw: { trig: this.mouse.l ? 1 : 0, grip: 0 } },
-      L: { trig: this.mouse.r && !this.H.L.slot, grip: K.has('KeyG') || K.has('KeyC'), touch: !K.has('KeyC'), finger: K.has('KeyC'), cycle: false, guard: K.has('KeyE'), raw: { trig: this.mouse.r ? 1 : 0, grip: K.has('KeyG') ? 1 : 0 } },
+      L: { trig: this.mouse.r && !this.H.L.slot, grip: K.has('KeyG') || K.has('KeyC'), touch: !K.has('KeyC'), finger: K.has('KeyC'), cycle: false, guard: K.has('KeyE'), rune: K.has('KeyH'), raw: { trig: this.mouse.r ? 1 : 0, grip: K.has('KeyG') ? 1 : 0 } },
     };
   }
 
@@ -539,6 +587,7 @@ export class Player {
     for (const h of ['R', 'L']) this.updateHand(h, input ? input[h] : null, dt);
     this.updateMerge(input, dt, was);
     this.updateFlying(dt);
+    this.updateDissolve(dt);
     if (this.rageT > 0) for (const h of ['R', 'L']) g.fx.particles.spawn(this.H[h].hold.getWorldPosition(tmp), tmp2.set((Math.random() - .5), 1.5, (Math.random() - .5)), Math.random() < .5 ? PURPLE : 0xff60c0, 0.25, 0.5);
     this.sampleWeapons(dt);
   }
@@ -561,12 +610,19 @@ export class Player {
       const hv = s.hover; s.hover = Math.max(0, s.hover - dt * 4);
       if (s.mesh.material && s.mesh.material.emissive) s.mesh.material.emissive.setRGB(0.35 * hv, 0.1 * hv, 0.6 * hv);
     }
+    // чужое оружие слегка мерцает, чтобы его было видно; ярче — когда рука рядом
+    for (const L of this.loose) {
+      if (L.hand) continue;
+      const hv = L.hover; L.hover = Math.max(0, L.hover - dt * 4);
+      const p = 0.08 + 0.06 * Math.sin(this.game.time * 3 + L.i);
+      L.mesh.material.emissive.setRGB(p + 0.35 * hv, p * 0.4 + 0.1 * hv, p * 1.4 + 0.6 * hv);
+    }
   }
 
   updateHand(h, I, dt) {
     const g = this.game, H = this.H[h], L = H.last;
     I = I || { trig: false, grip: false, touch: false, cycle: false, guard: false, raw: { trig: 0, grip: 0 } };
-    if (this.disabled) I = { ...I, trig: false, grip: false, cycle: false, guard: false };
+    if (this.disabled) I = { ...I, trig: false, grip: false, cycle: false, guard: false, rune: false };
     H.raw = I.raw || H.raw;
     H.hidden = Math.max(0, H.hidden - dt);
     // скорость руки
@@ -578,13 +634,17 @@ export class Player {
     // подсветка ближайшего оружия на теле
     const near = (!H.slot && !P.holding(h) && !this.broken) ? this.nearSlot(pos) : null;
     if (near) near.hover = 1;
+    if (!near && !H.slot && !this.broken && this.vr) { const lw = this.nearLoose(pos); if (lw) lw.hover = 1; }
     if (near && near !== H.hoverSlot && this.vr) g.haptic(h, 0.25, 25);
     H.hoverSlot = near;
 
     // --- хват ---
     if (I.grip && !L.grip) {
+      const lw = (!H.slot && !near && !this.broken) ? this.nearLoose(pos) : null;
       if (near && this.vr) this.draw(h, near);
-      else if (this.catchFlying(h, pos)) {}
+      else if (lw) this.draw(h, lw, 'pick');
+      else if (!H.slot && this.catchFlying(h, pos)) {}
+      else if (!H.slot && !P.holding(h) && this.tryRecall(h)) {}
       else if (I.finger) this.startFinger(h);
       else {
         const res = P.grab(h, { point: this.vr && !I.touch });
@@ -641,6 +701,8 @@ export class Player {
 
     // --- смена заклинания ---
     if (I.cycle) this.nextSpell(h, 1);
+    // --- A/X: короткое нажатие меняет заклинание, удержание — рисуем руну пальцем ---
+    this.updateRune(h, I, dt);
 
     // --- B/Y: короткое нажатие — толчок, удержание — щит ---
     if (I.guard && !L.guard) H.guardT = 0;
@@ -660,9 +722,139 @@ export class Player {
       const bk = g.gore && g.gore.enabled ? this.bloody : 0;
       if (m.material && m.material.color) m.material.color.setRGB(1, 1 - bk * 0.55, 1 - bk * 0.55);
     }
-    H.last = { trig: I.trig, grip: I.grip, guard: I.guard };
+    H.last = { trig: I.trig, grip: I.grip, guard: I.guard, rune: !!I.rune };
   }
 
+  // точка, которой рисуем: кончик указательного пальца (на компьютере — точка перед глазами)
+  runePoint(h) {
+    if (this.vr) return this.fingerTip(h);
+    const cam = this.game.camera, d = cam.getWorldDirection(new THREE.Vector3());
+    return cam.getWorldPosition(new THREE.Vector3()).addScaledVector(d, 1.2);
+  }
+  updateRune(h, I, dt) {
+    const g = this.game, H = this.H[h], L = H.last;
+    if (I.rune && !L.rune) {
+      H.rune = { t: 0, drawing: false, start: this.runePoint(h) };
+    }
+    const R = H.rune;
+    if (!R) return;
+    if (I.rune) {
+      R.t += dt;
+      const p = this.runePoint(h);
+      if (!R.drawing && (R.t > 0.22 || p.distanceTo(R.start) > 0.05)) {
+        R.drawing = true;
+        if (!this.stroke) this.stroke = new RuneStroke(g.scene);
+        this.stroke.start(R.start); this.strokeHand = h;
+        g.sfx.tone(700, 0.15, 0.04, 'sine', 1.5);
+      }
+      if (R.drawing && this.strokeHand === h) {
+        if (this.stroke.add(p) && this.vr && Math.random() < 0.3) g.haptic(h, 0.12, 10);
+        this.stroke.update(g.time);
+        if (Math.random() < 0.4) g.fx.particles.spawn(p, tmp.set(0, 0.2, 0), 0xe0b0ff, 0.04, 0.3, { star: true });
+      }
+      return;
+    }
+    // отпустили кнопку
+    H.rune = null;
+    if (!R.drawing) { this.nextSpell(h, 1); return; }
+    if (this.strokeHand !== h) return;
+    const pts = this.stroke.pts.slice();
+    this.stroke.clear();
+    let len = 0; for (let i = 1; i < pts.length; i++) len += pts[i].distanceTo(pts[i - 1]);
+    if (len < 0.12) return;
+    const cost = THREE.MathUtils.clamp(8 + 20 * len, 15, 45);
+    if (this.mana < cost) { g.hud.toast('Мало маны'); g.sfx.tone(200, 0.2, 0.1, 'square', 0.6); return; }
+    const head = g.camera.getWorldPosition(new THREE.Vector3()), look = g.camera.getWorldDirection(new THREE.Vector3());
+    let dir = look.clone();
+    if (this.vr) { const c = pts.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(pts.length); const hd = c.clone().sub(head); if (hd.lengthSq() > 0.01) dir = hd.normalize().lerp(look, 0.5).normalize(); }
+    const R2 = castRune(g, pts, dir, this.vr ? this.fingerTip(h) : head, this.rageT > 0 ? 1.5 : 1);
+    if (R2) { this.mana -= cost; if (this.vr) g.haptic(h, 0.6, 60); }
+  }
+
+  // ближайшее чужое оружие, до рукояти или древка которого дотянулась рука
+  nearLoose(p) {
+    let best = null, bd = this.vr ? 0.22 : 1.3;
+    for (const L of this.loose) {
+      if (L.hand || (L.fly && L.fly.mode !== 'stuck')) continue;
+      const m = L.mesh; m.updateWorldMatrix(true, false);
+      const a = m.localToWorld(new THREE.Vector3(0, 0, 0.22)), b = m.localToWorld(new THREE.Vector3(0, 0, -Math.max(0.15, tipLen(L.def) - 0.55)));
+      const d = segPointDist(a, b, p);
+      if (d < bd) { bd = d; best = L; }
+    }
+    return best;
+  }
+  // Призыв: открытая рука, направленная на своё брошенное или чужое оружие, притягивает его в ладонь
+  tryRecall(h) {
+    const { origin, dir } = this.aim(h);
+    let best = null, ba = RECALL_CONE;
+    const cand = [...this.flying.filter(f => f.mode !== 'recall').map(f => f.slot), ...this.loose.filter(L => !L.hand && !L.fly)];
+    for (const s of cand) {
+      const c = s.mesh.localToWorld(tmp.set(0, 0, -tipLen(s.def) * 0.4));
+      const v = tmp2.subVectors(c, origin), dist = v.length();
+      if (dist > 26 || dist < 0.5) continue;
+      const ang = v.normalize().angleTo(dir) - Math.min(0.1, 0.6 / dist);
+      if (ang < ba) { ba = ang; best = s; }
+    }
+    if (!best) return false;
+    let f = best.fly;
+    if (!f) {
+      f = { slot: best, mesh: best.mesh, def: best.def, vel: new THREE.Vector3(0, 3, 0), t: 0, mode: 'recall', hits: new Set(), spin: 0, thrower: h };
+      best.fly = f; this.flying.push(f);
+    }
+    if (f.mode === 'dis') { best.dis = Math.min(best.dis, 0.5); best.disDir = -1; }
+    f.mode = 'recall'; f.recall = h; f.t = 0; f.hits.clear();
+    const g = this.game;
+    g.sfx.force(); g.haptic(h, 0.6, 80);
+    g.fx.text(g.bossHead.clone().addScaledVector(this.forwardFlat(), 1.6), 'Ко мне!', { color: '#e0b0ff', size: 0.18, life: 0.6 });
+    return true;
+  }
+  // Подправить бросок к ближайшему врагу в узком конусе (с учётом падения)
+  aimAssist(from, vel) {
+    const sp = Math.max(14, vel.length()), dir = tmp.copy(vel).normalize();
+    let best = null, ba = 0.3;
+    for (const e of this.game.targets()) {
+      if (e.dead) continue;
+      const c = e.center(new THREE.Vector3()), v = c.clone().sub(from), d = v.length();
+      if (d > 24 || d < 1) continue;
+      const a = v.normalize().angleTo(dir);
+      if (a < ba) { ba = a; best = c; }
+    }
+    if (!best) return dir.clone().multiplyScalar(sp);
+    const t = best.distanceTo(from) / sp;
+    const aimP = best.clone(); aimP.y += 0.5 * 5 * t * t;
+    return aimP.sub(from).normalize().multiplyScalar(sp);
+  }
+  unforge(slot) {
+    slot.disDir = 1; slot.dis = Math.max(0, slot.dis);
+    this.game.sfx.unforge && this.game.sfx.unforge();
+  }
+  // Сборка и распад оружия: шейдер растворения + частицы
+  updateDissolve(dt) {
+    const P = this.game.fx.particles;
+    for (const s of this.slots.concat(this.loose)) {
+      if (!s.disDir) continue;
+      s.dis = Math.min(1, Math.max(0, s.dis + s.disDir * dt / DIS_T));
+      setDissolve(s.mesh, s.dis);
+      const m = s.mesh, pos = m.geometry.getAttribute('position');
+      if (m.visible && m.parent) {
+        m.updateWorldMatrix(true, false);
+        const n = s.hand ? 5 : 3;
+        for (let k = 0; k < n; k++) {
+          const w = m.localToWorld(tmp.fromBufferAttribute(pos, (Math.random() * pos.count) | 0));
+          if (s.disDir < 0) {
+            // частицы слетаются к поверхности оружия
+            const o = tmp2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(0.18 + Math.random() * 0.15);
+            const life = 0.16 + Math.random() * 0.08;
+            P.spawn(tmp3.copy(w).add(o), o.multiplyScalar(-1 / life), k % 2 ? PURPLE : 0xf0d8ff, 0.035 + Math.random() * 0.03, life, { drag: 0, star: k === 0 });
+          } else {
+            // и разлетаются искрами вверх
+            P.spawn(w, tmp2.set((Math.random() - 0.5) * 1.2, 0.6 + Math.random() * 1.2, (Math.random() - 0.5) * 1.2), k % 2 ? PURPLE : PURPLE_HOT, 0.04 + Math.random() * 0.03, 0.45, { drag: 1.2, star: k === 0 });
+          }
+        }
+      }
+      if (s.dis <= 0 || s.dis >= 1) s.disDir = 0;
+    }
+  }
   nearSlot(p) {
     let best = null, bd = REACH_SLOT;
     for (const s of this.slots) {
@@ -676,8 +868,8 @@ export class Player {
     for (const f of this.flying) {
       if (f.mesh.position.distanceTo(p) < REACH_CATCH) {
         this.game.scene.remove(f.mesh); this.flying.splice(this.flying.indexOf(f), 1); f.slot.fly = null;
-        this.draw(h, f.slot); f.slot.grow = 1; f.slot.mesh.scale.setScalar(1);
-        this.game.sfx.clang(); this.game.fx.text(p.clone().add(tmp.set(0, 0.25, 0)), 'Поймал!', { color: '#e0b0ff', size: 0.16, life: 0.5 });
+        this.draw(h, f.slot, 'catch');
+        this.game.fx.text(p.clone().add(tmp.set(0, 0.25, 0)), 'Поймал!', { color: '#e0b0ff', size: 0.16, life: 0.5 });
         return true;
       }
     }
@@ -774,33 +966,74 @@ export class Player {
     }
   }
 
-  // ===== брошенное оружие: летит, рубит и возвращается на спину =====
+  // ===== брошенное оружие: летит, рубит, втыкается; потом рассыпается и собирается на спине =====
   updateFlying(dt) {
     const g = this.game;
     for (let i = this.flying.length - 1; i >= 0; i--) {
-      const F = this.flying[i], m = F.mesh, d = F.def;
+      const F = this.flying[i], m = F.mesh, d = F.def, S = F.slot;
       F.t += dt;
-      if (!F.back) {
-        F.vel.y -= 5 * dt;
+      if (F.mode === 'throw' || F.mode === 'fall' || F.mode === 'drop') {
+        F.vel.y -= (F.mode === 'throw' ? 5 : 12) * dt;
+        if (F.mode === 'drop') F.vel.multiplyScalar(Math.max(0, 1 - dt * 1.5));
         m.position.addScaledVector(F.vel, dt);
-        if (F.spin) { tmpQ.setFromAxisAngle(tmp.set(1, 0, 0), -F.spin * dt); m.quaternion.multiply(tmpQ); }
+        if (F.mode === 'drop') m.quaternion.slerp(this.lyingQuat(m, tmpQ.clone()), Math.min(1, dt * 4));
+        else if (F.spin) { tmpQ.setFromAxisAngle(tmp.set(1, 0, 0), -F.spin * dt); m.quaternion.multiply(tmpQ); }
         else { tmp.copy(m.position).sub(F.vel); m.lookAt(tmp); }
-        if (F.t > 0.9 || m.position.y < 0.15 || Math.hypot(m.position.x, m.position.z) > ARENA_R - 0.2 || F.hits.size >= 4) {
-          F.back = true; F.t = 0;
-          if (m.position.y < 0.15) { m.position.y = 0.15; g.fx.particles.burst(m.position, 10, 0x8a7aa0, 2, 0.12, 0.4, { grav: 6 }); g.sfx.thud(0.5); }
+        if (F.mode !== 'drop') this.flyHits(F);
+        if (F.hits.size >= 4 && F.mode === 'throw') { F.mode = 'fall'; F.vel.multiplyScalar(0.3); }
+        if (F.mode === 'throw' && F.t > 3) F.mode = 'fall';
+        if (m.position.y > CEIL) { m.position.y = CEIL; F.vel.y = -Math.abs(F.vel.y) * 0.3; }
+        const r = Math.hypot(m.position.x, m.position.z);
+        let hitPillar = false;
+        for (const pl of g.world.pillars || []) if (Math.hypot(m.position.x - pl.x, m.position.z - pl.z) < 0.75 && m.position.y < 9) hitPillar = true;
+        if (r > WALL_STICK || hitPillar) {
+          if (r > WALL_STICK) m.position.multiplyScalar(WALL_STICK / r).setY(m.position.y);
+          this.stick(F, 'wall');
+        } else if (m.position.y < 0.12) {
+          m.position.y = 0.12;
+          this.stick(F, F.mode === 'drop' ? 'lie' : 'floor');
         }
-        this.flyHits(F);
-      } else {
-        const target = this.slotWorld(F.slot, tmp3);
+      } else if (F.mode === 'stuck') {
+        if (!S.loose && F.t > STUCK_T) { F.mode = 'dis'; this.unforge(S); }
+      } else if (F.mode === 'dis') {
+        if (S.dis >= 1) { this.flying.splice(i, 1); g.scene.remove(m); this.toBody(S, true); }
+      } else if (F.mode === 'recall') {
+        const H = this.H[F.recall];
+        if (H.slot || this.broken) { F.mode = 'fall'; continue; }
+        const target = H.hold.getWorldPosition(tmp3);
         const to = tmp2.subVectors(target, m.position); const dist = to.length();
-        F.vel.lerp(to.normalize().multiplyScalar(Math.max(9, 22 - F.t * 2) * Math.min(1, dist + 0.3)), Math.min(1, dt * 8));
+        F.vel.lerp(to.normalize().multiplyScalar(Math.min(30, 10 + F.t * 30) * Math.min(1, dist + 0.4)), Math.min(1, dt * 7));
         m.position.addScaledVector(F.vel, dt);
-        m.quaternion.slerp(tmpQ.copy(this.body.quaternion).multiply(F.slot.quat), Math.min(1, dt * 6));
-        m.scale.setScalar(Math.max(BACK_SCALE, m.scale.x - dt));
-        if (Math.random() < 0.5) g.fx.particles.spawn(m.position, tmp.set(0, 0, 0), PURPLE, 0.1, 0.3, { star: true });
-        if (dist < 0.12 || F.t > 3) { this.flying.splice(i, 1); this.toBody(F.slot); }
+        m.quaternion.slerp(H.hold.getWorldQuaternion(tmpQ), Math.min(1, dt * (dist < 2 ? 12 : 4)));
+        if (Math.random() < 0.6) g.fx.particles.spawn(m.position, tmp.set(0, 0, 0), PURPLE, 0.12, 0.3, { star: true });
+        if (F.t > 0.05) this.flyHits(F);
+        if (dist < 0.3 || F.t > 2.5) {
+          this.flying.splice(i, 1); S.fly = null;
+          this.draw(F.recall, S, 'catch');
+          g.haptic(F.recall, 1, 90);
+        }
       }
     }
+  }
+  // положение «лёжа на полу»: клинок горизонтально, плашмя
+  lyingQuat(m, q) {
+    const f = tmp.set(0, 0, -1).applyQuaternion(m.quaternion); f.y = 0;
+    if (f.lengthSq() < 1e-4) f.set(1, 0, 0);
+    q.setFromUnitVectors(tmp2.set(0, 0, -1), f.normalize());
+    return q.multiply(new THREE.Quaternion().setFromAxisAngle(tmp2.set(0, 0, 1), Math.PI / 2));
+  }
+  stick(F, where) {
+    const g = this.game, m = F.mesh;
+    if (where === 'lie' || (where === 'floor' && (F.def.blunt || F.spin))) {
+      // падает плашмя
+      m.quaternion.copy(this.lyingQuat(m, tmpQ.clone())); m.position.y = 0.1;
+      g.sfx.thud(0.4);
+    } else {
+      // втыкается остриём
+      g.sfx.clang(); g.shake(0.03);
+    }
+    g.fx.particles.burst(m.position, 12, 0x8a7aa0, 2.5, 0.12, 0.45, { grav: 6, up: 1 });
+    F.mode = 'stuck'; F.t = 0; F.vel.set(0, 0, 0);
   }
   flyHits(F) {
     const g = this.game, m = F.mesh, d = F.def;
@@ -812,12 +1045,12 @@ export class Player {
       const c = e.center(new THREE.Vector3());
       if (segPointDist(a, b, c) < r + e.radius + 0.15) {
         F.hits.add(e);
-        g.hitEnemy(e, d.dmg * 1.1 * this.dmgMult, F.vel.clone(), d.heavy ? 6 : 4, { src: 'weaponThrow', at: c.clone(), cut: d.id === 'hammer' ? null : { a: a.clone(), b: b.clone() }, blunt: d.id === 'hammer', heavy: d.heavy, crit: true });
+        g.hitEnemy(e, d.dmg * 1.1 * this.dmgMult, F.vel.clone(), d.heavy ? 6 : 4, { src: 'weaponThrow', at: c.clone(), cut: d.blunt ? null : { a: a.clone(), b: b.clone() }, blunt: !!d.blunt, heavy: d.heavy, crit: true });
         g.sfx.hit(d.heavy);
         if (d.heavy) F.vel.multiplyScalar(0.7);
       }
     }
-    if (g.gore && d.id !== 'hammer') g.gore.cutCorpses(a, b, F.vel.clone().setLength(4), 0.8);
+    if (g.gore && !d.blunt) g.gore.cutCorpses(a, b, F.vel.clone().setLength(4), 0.8);
     if (g.destruct) g.destruct.weapon(a, b, F.vel, F.vel.length(), d, 'fly' + d.id, this.dmgMult);
   }
 
@@ -833,7 +1066,7 @@ export class Player {
       let active = !hiddenH, tipVel = null;
       const bladeA = hold.localToWorld(new THREE.Vector3(...d.hits[0].slice(0, 3)));
       const bladeB = hold.localToWorld(new THREE.Vector3(...d.hits[d.hits.length - 1].slice(0, 3)));
-      const cut = d.id === 'hammer' ? null : { a: bladeA, b: bladeB.clone().addScaledVector(bladeB.clone().sub(bladeA).normalize(), 0.1) };
+      const cut = d.blunt ? null : { a: bladeA, b: bladeB.clone().addScaledVector(bladeB.clone().sub(bladeA).normalize(), 0.1) };
       if (!this.vr) { const k = this.swing.t; active = active && this.swing.hand === hk && k >= d.hitWindow[0] && k <= d.hitWindow[1]; }
       let maxSpeed = 0;
       d.hits.forEach((h, i) => {
@@ -860,7 +1093,7 @@ export class Player {
             const k = Math.min(1.5, Math.max(0.55, speed / d.ref));
             const crit = speed > d.ref * 1.5;
             const dmg = d.dmg * k * this.dmgMult * (crit ? 1.5 : 1);
-            g.hitEnemy(e, dmg, vel.lengthSq() > 1e-6 ? vel : this.forwardFlat(), (d.heavy ? 5 : 3) * k, { src: 'melee', crit, heavy: d.heavy, blunt: d.id === 'hammer', at: wp.clone(), cut });
+            g.hitEnemy(e, dmg, vel.lengthSq() > 1e-6 ? vel : this.forwardFlat(), (d.heavy ? 5 : 3) * k, { src: 'melee', crit, heavy: d.heavy, blunt: !!d.blunt, at: wp.clone(), cut });
             g.haptic(hk, d.heavy ? 1 : 0.6, d.heavy ? 90 : 50);
           }
         }
@@ -885,7 +1118,8 @@ export class Player {
   }
 }
 
+const _sa = new THREE.Vector3(), _sb = new THREE.Vector3();
 function segPointDist(a, b, p) {
-  const ab = tmp.subVectors(b, a), t = THREE.MathUtils.clamp(tmp2.subVectors(p, a).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1);
-  return tmp2.copy(a).addScaledVector(ab, t).distanceTo(p);
+  const ab = _sa.subVectors(b, a), t = THREE.MathUtils.clamp(_sb.subVectors(p, a).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1);
+  return _sb.copy(a).addScaledVector(ab, t).distanceTo(p);
 }

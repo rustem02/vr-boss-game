@@ -30,6 +30,7 @@ export const BIG = {
 
 export const SKILLS = {
   sword: 'Разрез Бездны', axe: 'Секира-бумеранг', hammer: 'Сокрушение земли', daggers: 'Веер кинжалов', spear: 'Пронзающий бросок',
+  scythe: 'Жатва', mace: 'Сокрушение земли', katana: 'Лунный разрез', halberd: 'Пронзающий бросок',
 };
 
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3();
@@ -254,7 +255,8 @@ export function weaponSkill(game, def, origin, dir, player, h = 'R') {
   const fx = game.fx, P = fx.particles, mult = player.dmgMult;
   const flat = tmp.set(dir.x, 0, dir.z).normalize().clone();
   game.sfx.swing(true);
-  if (def.id === 'sword') {
+  const id = def.skill || def.id;
+  if (id === 'sword') {
     const geo = new THREE.TorusGeometry(1.1, 0.08, 6, 24, Math.PI);
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xd090ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     m.position.copy(origin).setY(0.7);
@@ -264,7 +266,7 @@ export function weaponSkill(game, def, origin, dir, player, h = 'R') {
       update(s, dt) { s.mesh.position.addScaledVector(s.vel, dt); P.spawn(s.mesh.position, tmp2.set(0, 0, 0), PURPLE, 0.35, 0.3, { star: true }); s.mesh.material.opacity = 1 - s.t; },
       onEnd() { geo.dispose(); } });
     game.sfx.magic();
-  } else if (def.id === 'axe') {
+  } else if (id === 'axe') {
     const m = buildWeaponMesh(def);
     m.position.copy(origin);
     player.hideWeapon(h, 1.2);
@@ -281,7 +283,7 @@ export function weaponSkill(game, def, origin, dir, player, h = 'R') {
         P.spawn(s.mesh.position, tmp2.set(0, 0, 0), PURPLE, 0.3, 0.3);
       },
       onEnd() { player.hideWeapon(h, 0); } });
-  } else if (def.id === 'hammer') {
+  } else if (id === 'hammer') {
     const gp = origin.clone().addScaledVector(flat, 2.5).setY(0);
     game.later(0.15, () => {
       fx.ring(gp, PURPLE, 4.5, 0.6);
@@ -293,7 +295,7 @@ export function weaponSkill(game, def, origin, dir, player, h = 'R') {
       game.shake(0.3);
       game.sfx.boom();
     });
-  } else if (def.id === 'daggers') {
+  } else if (id === 'daggers') {
     for (let i = -2; i <= 2; i++) {
       const d = flat.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.14);
       const m = buildWeaponMesh(def);
@@ -303,7 +305,7 @@ export function weaponSkill(game, def, origin, dir, player, h = 'R') {
       game.shots.add({ kind: 'dagger', mesh: m, vel: d.multiplyScalar(16), life: 1.0, radius: 0.25, dmg: 22 * mult, force: 2,
         update(s, dt) { s.mesh.position.addScaledVector(s.vel, dt); s.mesh.position.y += (0.55 - s.mesh.position.y) * Math.min(1, dt * 4); P.spawn(s.mesh.position, tmp2.set(0, 0, 0), PURPLE, 0.15, 0.25); } });
     }
-  } else if (def.id === 'spear') {
+  } else if (id === 'spear') {
     const m = buildWeaponMesh(def);
     m.position.copy(origin);
     m.lookAt(m.position.clone().sub(dir));
@@ -436,6 +438,11 @@ export function castBig(game, kind, getAim, power = 1) {
         const from = at.clone().add(tmp.set(-2 + Math.random() * 4, 14, -2 + Math.random() * 4));
         fx.add(m, 0.55, (it, k) => {
           m.position.lerpVectors(from, at, k * k);
+          // пробивает потолок: дыра и камни падают вниз
+          if (!it.ceil && m.position.y < 12.4 && game.destruct) {
+            it.ceil = true;
+            if (i % 3 === 0) game.destruct.blast(m.position.clone().setY(12.1), 1.2, 60, { src: "meteor", force: 4 });
+          }
           tail.lookAt(from); animateOrb(m, 1, game.time);
           P.spawn(m.position, tmp2.set(0, 2, 0), Math.random() < 0.5 ? PURPLE : PURPLE_HOT, 0.3, 0.4);
           if (k >= 1 && !it.done) {
