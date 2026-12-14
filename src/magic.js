@@ -1,5 +1,7 @@
 // Фиолетовая магия, приёмы оружия и способности Повелителя.
 import * as THREE from 'three';
+import { explosion, Beam, beamLength, runeCircle, chargeOrb, animateOrb, energyMat } from './vfx.js';
+const tailGeo = new THREE.ConeGeometry(1, 1, 10, 1, true); tailGeo.translate(0, -0.5, 0); tailGeo.rotateX(-Math.PI / 2);
 import { PURPLE, PURPLE_HOT, mesh, toon } from './toon.js';
 import { buildWeaponMesh, WEAPONS } from './weapons.js';
 
@@ -69,6 +71,7 @@ export class PlayerShots {
           if (!s.pierce) { end = true; break; }
         }
       }
+      if (!end && g.destruct) { const B = g.destruct.hitSphere(pos, s.radius); if (B) { g.destruct.projectile(B, s, pos); if (!s.pierce || s.explode) end = true; } }
       if (!end && pos.y < 0.05 && s.groundHit) end = true;
       if (end) {
         if (s.explode) s.explode(s);
@@ -82,6 +85,8 @@ export class PlayerShots {
 }
 
 export function aoe(game, center, radius, dmg, force = 4, opts = {}) {
+  const CRATER = { meteor: 1.1, slam: 1.3, spikes: 0.7, nova: 2.6 };
+  if (game.destruct) game.destruct.blast(center, radius, dmg, { src: opts.src, force, falloff: !!opts.falloff, crater: CRATER[opts.src] });
   for (const e of game.targets()) {
     if (e.dead) continue;
     const c = e.center(tmp);
@@ -116,10 +121,7 @@ export function castSpell(game, id, origin, dir, power = 1) {
       update(s, dt) { s.mesh.position.addScaledVector(s.vel, dt); halo.scale.setScalar(1.6 + Math.sin(s.t * 30) * 0.3); P.spawn(s.mesh.position, tmp.set((Math.random() - .5), (Math.random() - .5), (Math.random() - .5)), PURPLE, 0.3, 0.4); },
       explode(s) {
         const c = s.mesh.position.clone(); c.y = Math.max(c.y, 0.3);
-        fx.ring(c, PURPLE, 2.6, 0.45, 0.06);
-        P.burst(c, 50, PURPLE, 6, 0.25, 0.6, { star: true });
-        P.burst(c, 20, 0xffffff, 3, 0.15, 0.4);
-        fx.impact(c, 'purple', 1.6);
+        explosion(fx, c, 1.6 * sz, { sparks: 45, height: 3 });
         aoe(game, c, 2.2 * sz, 40 * mult, 5, { src: 'orb', falloff: true, lift: 3 });
         game.sfx.boom();
       } });
@@ -238,8 +240,7 @@ export function castSpell(game, id, origin, dir, power = 1) {
       if (tick > 0.5) { tick = 0; aoe(game, gp, 1.6, 10 * mult, 0.5, { src: 'hole', lift: 1.5, stun: 0.5 }); }
       if (k > 0.98 && !it.boomed) {
         it.boomed = true;
-        fx.ring(gp, PURPLE, 4, 0.6);
-        P.burst(gp, 80, PURPLE, 8, 0.3, 0.8, { star: true });
+        explosion(fx, gp.clone().setY(0.6), 3, { sparks: 70, height: 7, life: 0.7 });
         fx.screenFlash(0xa040ff, 0.25, 3);
         aoe(game, gp, 3.2, 60 * mult, 7, { src: 'hole', lift: 5 });
         game.sfx.boom();
@@ -395,6 +396,7 @@ export function fingerTick(game, id, origin, dir, dt, st) {
         }
       }
       if (game.gore) game.gore.cutCorpses(origin, end, tmp.crossVectors(dir, UP).setLength(2), 0.6);
+      if (game.destruct) game.destruct.beam(origin, end, 9 * mult, 'laser');
     }
   } else if (id === 'hook') {
     if (st.cd > 0) return true;
@@ -426,42 +428,61 @@ export function castBig(game, kind, getAim, power = 1) {
       game.later(0.15 + i * 0.12, () => {
         const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 3.8;
         const at = center.clone().add(tmp.set(Math.cos(a) * r, 0, Math.sin(a) * r));
-        const m = new THREE.Mesh(orbGeo, new THREE.MeshBasicMaterial({ color: 0xf0d0ff }));
-        const halo = new THREE.Mesh(orbGeo, new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })); halo.scale.setScalar(2); m.add(halo);
+        const m = chargeOrb(0.26);
+        const halo = m.userData.outer;
+        const tail = new THREE.Mesh(tailGeo, energyMat(PURPLE, 0xffffff, { rim: 0.9, speed: 5, side: THREE.DoubleSide }));
+        tail.scale.set(0.22, 0.22, 3.2); m.add(tail);
         m.scale.setScalar(1.3);
         const from = at.clone().add(tmp.set(-2 + Math.random() * 4, 14, -2 + Math.random() * 4));
         fx.add(m, 0.55, (it, k) => {
           m.position.lerpVectors(from, at, k * k);
+          tail.lookAt(from); animateOrb(m, 1, game.time);
           P.spawn(m.position, tmp2.set(0, 2, 0), Math.random() < 0.5 ? PURPLE : PURPLE_HOT, 0.3, 0.4);
           if (k >= 1 && !it.done) {
             it.done = true;
-            fx.ring(at, PURPLE, 2, 0.4); P.burst(at.clone().setY(0.3), 30, PURPLE, 5, 0.22, 0.6, { star: true, up: 1.5 });
+            explosion(fx, at.clone().setY(0.4), 1.6, { sparks: 26, height: 4, life: 0.45 });
             aoe(game, at, 1.7, 34 * mult, 4, { src: 'meteor', lift: 5, stun: 0.8, falloff: true });
             game.sfx.boom(); game.shake(0.12);
           }
-        }, () => { halo.geometry !== orbGeo && halo.geometry.dispose(); halo.material.dispose(); });
+        }, () => { tail.material.dispose(); m.traverse(o => { if (o.geometry && o.geometry !== tailGeo) o.geometry.dispose(); if (o.material) o.material.dispose(); }); });
       });
     }
   } else if (kind === 'nova') {
     const c = game.bossPos.clone();
     for (let i = 0; i < 3; i++) game.later(i * 0.12, () => fx.ring(c, i === 1 ? 0xffffff : PURPLE, 9 - i * 2, 0.8, 0.1 + i * 0.3));
-    P.burst(c.clone().setY(1), 140, PURPLE, 12, 0.3, 0.9, { star: true });
-    P.burst(c.clone().setY(1), 60, 0xffffff, 8, 0.2, 0.7);
+    explosion(fx, c.clone().setY(1), 8, { sparks: 120, height: 14, life: 0.8 });
+    game.sfx.boom(true); game.sfx.play && game.sfx.play('DSGNImpt_ImpactCreepyReverb_OS_03', 1, 0.5, 0.1);
+    // ударная руна под ногами
+    const rc = runeCircle(1, 0xd090ff, 1); rc.rotation.x = -Math.PI / 2; rc.position.set(c.x, 0.06, c.z);
+    fx.add(rc, 1.1, (it, k) => { rc.scale.setScalar(1 + k * 8); rc.rotation.z = k * 3; rc.material.opacity = 1 - k; }, () => rc.geometry.dispose());
     aoe(game, c, 8.5, 70 * mult, 9, { src: 'nova', lift: 6, stun: 2.2, falloff: true });
     fx.screenFlash(0xffffff, 0.35, 2.5);
     game.shake(0.5);
   } else if (kind === 'beam') {
-    const core = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: 0xe8c4ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
-    const glow = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
-    glow.scale.set(2.4, 2.4, 1); core.add(glow); core.frustumCulled = glow.frustumCulled = false;
-    let tick = 0;
-    fx.add(core, 2.6, (it, k, dt) => {
-      const a = getAim(); const len = 22;
+    const B = new Beam(fx, power);
+    let tick = 0, sparkT = 0;
+    game.sfx.zap(); game.sfx.boom(true);
+    const hum = game.sfx.loop ? game.sfx.loop('MACHMisc_MachineHum_LOOP_01', 0.7, 0.55) : null;
+    const drone = game.sfx.loop ? game.sfx.loop('DSGNDron_DroneCreepy_OS_01', 0.5, 1.4) : null;
+    // старт: ударная волна от ладоней
+    { const a0 = getAim(); explosion(fx, a0.origin.clone().addScaledVector(a0.dir, 0.6), 0.5, { sparks: 30, pillar: false, sphere: false, star: false, flash: 0.35, life: 0.35 }); }
+    const holder = new THREE.Object3D();
+    fx.add(holder, 2.8, (it, k, dt) => {
+      const a = getAim();
       a.origin.addScaledVector(a.dir, 0.35); // начинаем чуть впереди ладоней, чтобы луч не слепил
-      const end = a.origin.clone().addScaledVector(a.dir, len);
-      const w = (k < 0.08 ? k / 0.08 : k > 0.88 ? (1 - k) / 0.12 : 1) * 0.16 * Math.sqrt(power);
-      core.position.copy(a.origin); core.lookAt(end); core.scale.set(w, w, len);
-      for (let i = 0; i < 3; i++) P.spawn(a.origin.clone().addScaledVector(a.dir, Math.random() * len), tmp.set((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3), Math.random() < 0.5 ? PURPLE : 0xffffff, 0.2, 0.3, { star: true });
+      const len = beamLength(a.origin, a.dir);
+      const w = k < 0.06 ? k / 0.06 : k > 0.86 ? (1 - k) / 0.14 : 1;
+      const end = B.set(a.origin, a.dir, len, w, game.time);
+      if (hum) hum.set(0.7 * w, 0.5 + 0.1 * Math.sin(game.time * 9)); if (drone) drone.set(0.5 * w);
+      // искры вдоль луча и фонтан в точке попадания
+      for (let i = 0; i < 2; i++) P.spawn(a.origin.clone().addScaledVector(a.dir, Math.random() * len), tmp.set((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3), Math.random() < 0.5 ? PURPLE : 0xffffff, 0.16, 0.3, { star: true });
+      sparkT += dt;
+      if (sparkT > 0.03) {
+        sparkT = 0;
+        const back = tmp2.copy(a.dir).negate();
+        for (let i = 0; i < 4; i++) P.spawn(end, tmp.set(Math.random() - 0.5, Math.random(), Math.random() - 0.5).multiplyScalar(6).addScaledVector(back, 3), Math.random() < 0.4 ? 0xffffff : 0xff90ff, 0.12, 0.5, { grav: 9 });
+        if (Math.random() < 0.3) fx.ring(end, PURPLE, 1.2, 0.25, Math.max(0.05, end.y));
+      }
       tick += dt;
       if (tick > 0.1) {
         tick = 0;
@@ -472,9 +493,10 @@ export function castBig(game, kind, getAim, power = 1) {
           }
         }
         if (game.gore) game.gore.cutCorpses(a.origin, end, tmp.copy(a.dir).setLength(4), 0.8);
+        if (game.destruct) game.destruct.beam(a.origin, end, 40 * mult, 'beam');
         game.shake(0.05);
       }
-    }, () => { glow.material.dispose(); });
+    }, () => { B.dispose(); hum && hum.stop(); drone && drone.stop(); });
   }
 }
 
@@ -498,6 +520,7 @@ export function clapWave(game, origin, dir) {
     n++;
   }
   for (const p of game.projectiles.list) if (p.hostile && p.kind !== 'wave' && p.mesh.position.distanceTo(origin) < 6) game.projectiles.reflect(p, 'Хлоп!');
+  if (game.destruct) game.destruct.blast(origin.clone().addScaledVector(flat, 2.5), 3, 16, { src: 'clap', force: 9, objMult: 0.8 });
   fx.text(game.bossHead.clone().addScaledVector(flat, 1.5), 'ХЛОП!', { color: '#ffffff', size: 0.35, life: 0.8 });
   game.sfx.boom(); game.shake(0.2);
   return n;

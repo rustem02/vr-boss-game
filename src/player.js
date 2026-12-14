@@ -2,6 +2,7 @@
 // Обе руки равноправны: каждая может достать оружие со спины, колдовать своим заклинанием,
 // стрелять магией пальца, хватать, держать телекинез и ставить щит.
 import * as THREE from 'three';
+import { chargeOrb, animateOrb, vortex } from './vfx.js';
 import { WEAPONS, buildWeaponMesh, swingPose } from './weapons.js';
 import { SPELLS, BIG, castSpell, castBig, fingerTick, fingerStop, weaponSkill, aoe, clapWave } from './magic.js';
 import { Trail } from './fx.js';
@@ -77,14 +78,14 @@ export class Player {
     camera.add(this.deskR, this.deskL);
     this.deskR.add(this.H.R.hold); this.deskL.add(this.H.L.hold);
     this.swing = { t: -1, hand: 'R', id: 0 };
-    this.mergeOrb = orbMesh(0.09); this.mergeOrb.visible = false; scene.add(this.mergeOrb);
+    this.mergeOrb = chargeOrb(0.09, true); this.mergeOrb.visible = false; scene.add(this.mergeOrb);
   }
 
   newHand(h) {
     const left = h === 'L', g = this.game;
     const hold = new THREE.Group();
     const model = new Hand(left); hold.add(model.root);
-    const orb = orbMesh(0.035); orb.visible = false; hold.add(orb);
+    const orb = chargeOrb(0.035); orb.visible = false; hold.add(orb);
     orb.position.set(left ? 0.075 : -0.075, -0.04, -0.03); // перед ладонью
     const shield = shieldMesh(); g.scene.add(shield);
     const trail = new Trail(g.scene, 0xe0b0ff);
@@ -145,7 +146,7 @@ export class Player {
   resetLoadout() {
     for (const h of ['R', 'L']) { const H = this.H[h]; H.slot = null; this.stopCharge(h); this.stopFinger(h); H.shieldOn = false; H.shield.visible = false; }
     for (const f of this.flying) this.game.scene.remove(f.mesh);
-    this.flying.length = 0; this.merge = null; this.mergeOrb.visible = false;
+    this.flying.length = 0; this.merge = null; this.mergeOrb.visible = false; this.stopMergeSnd();
     this.broken = false;
     for (const s of this.slots) this.toBody(s);
   }
@@ -217,8 +218,10 @@ export class Player {
     H.charge = { t: 0, sp };
     H.orb.visible = true;
     this.game.sfx.pop && this.game.sfx.pop();
+    H.snd = this.game.sfx.loop ? this.game.sfx.loop('MACHMisc_MachineHum_LOOP_01', 0.1, 1.5) : null;
   }
-  stopCharge(h) { const H = this.H[h]; H.charge = null; H.orb.visible = false; }
+  stopCharge(h) { const H = this.H[h]; H.charge = null; H.orb.visible = false; if (H.snd) { H.snd.stop(); H.snd = null; } }
+  stopMergeSnd() { if (this.mergeSnd) { this.mergeSnd.stop(); this.mergeSnd = null; } }
   fireCharge(h) {
     const H = this.H[h], C = H.charge; if (!C) return;
     this.stopCharge(h);
@@ -245,7 +248,7 @@ export class Player {
   // мощная магия двумя руками
   fireMerge() {
     const M = this.merge; if (!M) return;
-    this.merge = null; this.mergeOrb.visible = false;
+    this.merge = null; this.mergeOrb.visible = false; this.stopMergeSnd();
     this.stopCharge('R'); this.stopCharge('L');
     const k = Math.min(1, M.t / 1.4);
     if (k < 0.35) { this.game.hud.toast('Слабый заряд рассеялся'); return; }
@@ -329,7 +332,7 @@ export class Player {
     this.cd.rage = this.cdMax.rage; this.rageT = 8;
     this.game.fx.screenFlash(0x8020ff, 0.35, 2);
     this.game.hud.toast('ЯРОСТЬ ПОВЕЛИТЕЛЯ: урон ×1.8');
-    this.game.sfx.roar();
+    this.game.sfx.roar(); setTimeout(() => this.game.sfx.laugh && this.game.sfx.laugh(), 500);
   }
   startSwing(h) {
     const H = this.H[h || 'R'];
@@ -617,17 +620,22 @@ export class Player {
       const C = H.charge, k = Math.min(1, C.t / C.sp.charge);
       const pulse = k >= 1 ? 1 + Math.sin(g.time * 30) * 0.15 : 1;
       H.orb.scale.setScalar((0.5 + 1.6 * k) * pulse);
-      H.orb.userData.halo.material.opacity = 0.3 + 0.3 * k;
+      animateOrb(H.orb, k, g.time);
+      if (H.snd) H.snd.set(this.merge ? 0.02 : 0.07 + 0.16 * k, 1.3 + 0.9 * k);
       if (Math.random() < 0.6) {
         const o = this.palm(h);
         const a = tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(0.25);
         g.fx.particles.spawn(o.clone().add(a), a.multiplyScalar(-3), k >= 1 ? 0xffffff : PURPLE, 0.06, 0.12);
       }
-      if (k >= 1 && !C.full) { C.full = true; g.haptic(h, 0.5, 40); }
+      if (k >= 1 && !C.full) {
+        C.full = true; g.haptic(h, 0.5, 40);
+        // заряд полный: вспышка-звёздочка и звонкий отклик
+        const o = this.palm(h); g.fx.impact(o, 'purple', 0.5); g.fx.particles.burst(o, 14, 0xffffff, 2, 0.05, 0.3, { star: true });
+        g.sfx.chargeFull?.();
+      }
       if (this.vr && C.t > 0.1) g.haptic(h, 0.08 + 0.2 * k, 16);
       if (!this.merge) {
-        if (!I.trig && L.trig) this.fireCharge(h);
-        else if (C.t > C.sp.charge + 0.7) this.fireCharge(h);   // время каста вышло — выстрел
+        if (!I.trig && L.trig) this.fireCharge(h);   // выстрел только когда отпустил курок — держать можно сколько угодно
       }
     }
 
@@ -701,22 +709,36 @@ export class Player {
         R.orb.visible = L.orb.visible = false; this.mergeOrb.visible = true;
         g.fx.text(g.bossHead.clone().addScaledVector(this.forwardFlat(), 1.4).add(tmp.set(0, -0.4, 0)), 'Мощная магия: ' + BIG[this.bigKind()].name, { color: '#ffb0ff', size: 0.14, life: 0.9 });
         g.sfx.magic(); g.haptic('L', 0.7, 80); g.haptic('R', 0.7, 80);
+        this.stopMergeSnd(); this.mergeSnd = g.sfx.loop ? g.sfx.loop('DSGNDron_DroneCreepy_OS_01', 0.25, 0.8) : null;
       }
     }
     if (this.merge) {
-      if (!R.charge || !L.charge) { this.merge = null; this.mergeOrb.visible = false; return; }
+      if (!R.charge || !L.charge) { this.merge = null; this.mergeOrb.visible = false; this.stopMergeSnd(); return; }
       const M = this.merge; M.t += dt;
       const k = Math.min(1, M.t / 1.4);
       const c = this.vr ? this.palm('R').lerp(this.palm('L', tmp3), 0.5) : g.camera.localToWorld(tmp.set(0, -0.25, -0.75));
       this.mergeOrb.position.copy(c);
       this.mergeOrb.scale.setScalar((0.6 + 1.6 * k) * (k >= 1 ? 1 + Math.sin(g.time * 30) * 0.12 : 1));
-      for (let i = 0; i < 2; i++) {
-        const a = tmp2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(0.5);
-        g.fx.particles.spawn(c.clone().add(a), a.multiplyScalar(-3), Math.random() < 0.3 ? 0xffffff : PURPLE, 0.09, 0.17, { star: Math.random() < 0.3 });
+      animateOrb(this.mergeOrb, k, g.time, g.camera);
+      if (this.mergeSnd) this.mergeSnd.set(0.25 + 0.45 * k, 0.8 + 0.7 * k);
+      // вихрь: частицы закручиваются и всасываются в сферу вокруг оси взгляда
+      const axis = g.camera.getWorldDirection(tmp2).clone();
+      vortex(g.fx.particles, c, k, g.time, axis);
+      // молнии от ладоней к сфере
+      M.arc = (M.arc || 0) - dt;
+      if (M.arc <= 0) {
+        M.arc = 0.18 - 0.1 * k;
+        const src = this.vr ? this.palm(Math.random() < 0.5 ? 'R' : 'L') : c.clone().add(tmp.set((Math.random() - 0.5) * 0.6, -0.2, 0.1));
+        g.fx.bolt([src.clone(), c.clone()], 0xd090ff, 0.008 + 0.01 * k, 0.12);
+      }
+      if (k >= 1 && !M.full) {
+        M.full = true;
+        g.fx.impact(c, 'white', 1.2); g.fx.particles.burst(c, 40, 0xffffff, 4, 0.07, 0.4, { star: true });
+        g.haptic('L', 0.9, 60); g.haptic('R', 0.9, 60); g.sfx.chargeFull?.(true);
       }
       if (this.vr) { g.haptic('L', 0.15 + 0.3 * k, 16); g.haptic('R', 0.15 + 0.3 * k, 16); }
       const released = input && ((!input.R.trig && was.R) || (!input.L.trig && was.L));
-      if (released || M.t > 2.3) this.fireMerge();
+      if (released) this.fireMerge();
     } else if (this.vr && !R.charge && !L.charge && !R.slot && !L.slot) {
       // хлопок ладонями
       const d = this.palm('R').distanceTo(this.palm('L', tmp3));
@@ -796,6 +818,7 @@ export class Player {
       }
     }
     if (g.gore && d.id !== 'hammer') g.gore.cutCorpses(a, b, F.vel.clone().setLength(4), 0.8);
+    if (g.destruct) g.destruct.weapon(a, b, F.vel, F.vel.length(), d, 'fly' + d.id, this.dmgMult);
   }
 
   // Проверка попаданий оружием (по скорости клинка)
@@ -850,6 +873,10 @@ export class Player {
         }
       });
       if (active && cut && g.gore && maxSpeed > d.minSpeed * 1.2 && tipVel) g.gore.cutCorpses(cut.a, cut.b, tipVel.clone().setLength(4), 0.8);
+      if (active && !hiddenH && maxSpeed > d.minSpeed && tipVel && g.destruct) {
+        const key = 'w' + hk + (this.vr ? '' : this.swing.id);
+        if (g.destruct.weapon(bladeA, bladeB, tipVel, maxSpeed, d, key, this.dmgMult)) g.haptic(hk, d.heavy ? 0.9 : 0.5, 60);
+      }
       const b = hold.localToWorld(tmp.set(...d.trail[0])).clone(), t = hold.localToWorld(tmp.set(...d.trail[1])).clone();
       trail.push(b, t, hiddenH ? 0 : Math.min(1, Math.max(0, (maxSpeed - 2) / 6)));
       if (!hiddenH && maxSpeed > 7 && Math.random() < 0.5) g.fx.particles.spawn(t, tmp.set(0, 0, 0), d.color, 0.15, 0.3, { star: true });

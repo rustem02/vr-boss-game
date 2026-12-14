@@ -1,6 +1,7 @@
 // Процедурные аниме-персонажи (чиби-пропорции): большие глаза, острые пряди волос, контуры.
 import * as THREE from 'three';
 import { mergeColored, outlineFor, partMesh, vcToon, canvasTex } from './toon.js';
+import { buildModel, hasModel, RACES } from './models.js';
 
 const G = {
   sph: (r, w = 16, h = 12) => new THREE.SphereGeometry(r, w, h),
@@ -16,6 +17,13 @@ export const TYPES = {
   archer: { name: 'Лучница', hp: 40, speed: 1.9, hair: 0xf0d060, eye: '#30a050', skin: 0xffe4cc, cloth: 0x3a9a50, cloth2: 0x6a4a2a, hairStyle: 'pony' },
   mage: { name: 'Маг', hp: 45, speed: 1.5, hair: 0xd8d8f0, eye: '#3070e0', skin: 0xffe0c8, cloth: 0x2a50c0, cloth2: 0xf0c040, hairStyle: 'hat' },
   priest: { name: 'Жрица', hp: 50, speed: 1.5, hair: 0xff90c0, eye: '#e04090', skin: 0xffe6d4, cloth: 0xf8f4ff, cloth2: 0xe0b040, hairStyle: 'long' },
+  skeleton: { name: 'Скелет', cls: 'warrior', hp: 40, speed: 1.6, models: ['skel_warrior', 'skel_minion'], undead: true },
+  skelarcher: { name: 'Скелет-арбалетчик', cls: 'archer', hp: 32, speed: 1.6, models: ['skel_rogue'], undead: true },
+  skelmage: { name: 'Скелет-колдун', cls: 'mage', hp: 36, speed: 1.4, models: ['skel_mage'], undead: true },
+  wolf: { name: 'Волк', cls: 'warrior', hp: 34, speed: 3.4, creature: 'wolf', len: 1.7 },
+  spider: { name: 'Паук', cls: 'warrior', hp: 30, speed: 2.4, creature: 'spider', len: 1.5 },
+  rat: { name: 'Гигантская крыса', cls: 'warrior', hp: 14, speed: 3.0, creature: 'rat', len: 1.3 },
+  wasp: { name: 'Оса', cls: 'warrior', hp: 16, speed: 2.6, creature: 'wasp', len: 0.9, fly: 1.1 },
   hero: { name: 'Герой пророчества', hp: 900, speed: 4.2, hair: 0xffe060, eye: '#20a0ff', skin: 0xffe6d0, cloth: 0xf4f6ff, cloth2: 0xffc020, hairStyle: 'hero' },
 };
 // Варианты внешности: у каждого класса несколько причёсок и расцветок, отряд выглядит разношёрстно.
@@ -26,7 +34,21 @@ const VARIANTS = {
   priest: [{}, { hair: 0x80b0ff, eye: '#4060e0', cloth: 0xfff4e0, cloth2: 0x60a0e0, hairStyle: 'veil' }, { hair: 0xf0e0a0, eye: '#a07020', cloth: 0xf0f0ff, cloth2: 0xe06080, hairStyle: 'twin' }],
   hero: [{}],
 };
-export function variantOf(type, v) { return { ...TYPES[type], ...(VARIANTS[type][v] || {}) }; }
+export function variantOf(type, v) { return { ...TYPES[type], ...((VARIANTS[type] || [])[v] || {}) }; }
+// Готовые модели для классов (proc — свои процедурные аниме-персонажи)
+const MODEL_POOL = {
+  warrior: ['knight_a', 'knight_b', 'barb_a', 'barb_b', 'rogue_h', 'q_soldier_f', 'q_adv_m', 'proc'],
+  archer: ['rogue_a', 'rogue_a', 'q_medieval', 'proc'],
+  mage: ['mage_a', 'mage_b', 'q_witch', 'proc'],
+  priest: ['proc'],
+};
+const RACE_W = [['human', 4], ['elf', 1.5], ['dwarf', 1.5], ['orc', 1.5], ['halfling', 1.2]];
+function pickRace(onlyTall) {
+  const list = onlyTall ? RACE_W.slice(0, 2) : RACE_W;
+  let t = Math.random() * list.reduce((a, b) => a + b[1], 0);
+  for (const [r, w] of list) { if ((t -= w) <= 0) return r; }
+  return 'human';
+}
 
 function faceTexture(eye, opts = {}) {
   return canvasTex(256, 256, (c, w, h) => {
@@ -222,7 +244,51 @@ function getBuilt(type, v) {
   return built;
 }
 
-export function buildCharacter(type, variant) {
+export function buildCharacter(type, variant, opts = {}) {
+  const def = TYPES[type], cls = def.cls || type;
+  const pool = def.models || MODEL_POOL[type];
+  const mid = opts.model || (pool ? pool[(Math.random() * pool.length) | 0] : 'proc');
+  if (mid !== 'proc' && hasModel(mid)) return buildBaked(type, cls, mid, opts);
+  return buildProc(cls in VARIANTS ? cls : type, variant);
+}
+
+const psCache = {};
+function buildBaked(type, cls, mid, opts) {
+  const skel = mid.startsWith('skel'), q = mid.startsWith('q_');
+  const race = opts.race || (skel ? 'human' : pickRace(q));
+  const skin = opts.skin ?? ((Math.random() * 3) | 0);
+  const ps = q ? (psCache[cls] || (psCache[cls] = bodySpec(cls))) : null;
+  const M = buildModel(mid, race, skin, q ? { weaponItems: ps.weapon.items, offhandItems: ps.offhand.items, key: cls } : {});
+  const built = M.built, mat = vcToon();
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const parts = {};
+  const order = ['hips', 'torso', 'legL', 'legR', 'shinL', 'shinR', 'head', 'armL', 'armR', 'foreL', 'foreR', 'weapon', 'offhand'];
+  for (const k of order) {
+    const g = new THREE.Group(); g.name = k;
+    const b = built[k];
+    if (!b || !b.pivot) { parts[k] = g; body.add(g); continue; }
+    const par = b.parent;
+    if (par && parts[par]) { const pp = built[par].pivot; g.position.set(b.pivot[0] - pp[0], b.pivot[1] - pp[1], b.pivot[2] - pp[2]); parts[par].add(g); }
+    else { g.position.set(...b.pivot); body.add(g); }
+    parts[k] = g;
+  }
+  for (const [k, hand] of [['weapon', 'foreR'], ['offhand', 'foreL']]) {
+    const b = built[k], h = built[hand];
+    if (!b || !b.pivot || !h) continue;
+    parts[hand].add(parts[k]); parts[k].position.set(b.pivot[0] - h.pivot[0], b.pivot[1] - h.pivot[1], b.pivot[2] - h.pivot[2]);
+    if (b.proc && k === 'weapon') parts[k].rotation.x = Math.PI / 2 - 0.2;
+  }
+  for (const k of Object.keys(parts)) if (built[k] && built[k].geo) {
+    const m = partMesh(built[k].geo, built[k].outline, mat, built[k].outline ? (k === 'head' ? 0.01 : 0.012) : 0);
+    m.name = k + 'Mesh'; parts[k].add(m);
+  }
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.3 * (RACES[race].wB || 1), 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
+  shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; root.add(shadow);
+  const female = /q_(witch|medieval|soldier_f)|mage_|rogue_a/.test(mid);
+  return { root, body, parts, mat, face: null, shadow, setFace: () => {}, variant: mid, race, raceName: RACES[race].name, ends: M.ends, centers: M.centers, top: M.top, female, undead: skel, baked: true };
+}
+
+function buildProc(type, variant) {
   const nv = VARIANTS[type].length;
   const v = variant ?? ((Math.random() * nv) | 0);
   const t = variantOf(type, v);
@@ -254,11 +320,12 @@ export function buildCharacter(type, variant) {
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; root.add(shadow);
   let mood = 'normal';
   const setFace = m => { if (m === mood) return; mood = m; face.material.map = faceOf(m); face.material.needsUpdate = true; };
-  return { root, body, parts, mat, face, shadow, setFace, variant: v };
+  return { root, body, parts, mat, face, shadow, setFace, variant: v, race: 'human', top: 1.32, female: type === 'archer' || type === 'priest' };
 }
 
 // Процедурная анимация. pose: {walk, attack(0..1), hurt, cast, t}
 export function animate(ch, st) {
+  if (ch.creature) return;
   const p = ch.parts, w = st.walkPhase || 0, wa = st.walkAmp || 0;
   p.legL.rotation.x = Math.sin(w) * 0.8 * wa; p.legR.rotation.x = -Math.sin(w) * 0.8 * wa;
   p.armL.rotation.x = -Math.sin(w) * 0.6 * wa; p.armR.rotation.x = Math.sin(w) * 0.6 * wa;

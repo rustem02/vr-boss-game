@@ -77,7 +77,7 @@ export function buildWorld(scene, fx) {
   // Колонны
   const colGeo = new THREE.CylinderGeometry(0.55, 0.65, 9, 12);
   const capGeo = new THREE.BoxGeometry(1.6, 0.4, 1.6);
-  const pillars = [];
+  const pillars = [], breakables = [];
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2 + 0.13;
     if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a)) + Math.PI / 2) < 0.4) continue; // проход к воротам
@@ -86,6 +86,7 @@ export function buildWorld(scene, fx) {
     const cap = mesh(capGeo, toon(0x7a6890), 0.04); cap.position.set(x, 0.2, z); scene.add(cap);
     const cap2 = cap.clone(); cap2.position.y = 8.6; scene.add(cap2);
     pillars.push(new THREE.Vector3(x, 0, z));
+    breakables.push({ mesh: c, mat: 'stone', falls: [{ mesh: cap2, mat: 'stone', groundY: 0.2 }] }, { mesh: cap, mat: 'stone' });
   }
 
   // Жаровни с фиолетовым огнём
@@ -99,7 +100,9 @@ export function buildWorld(scene, fx) {
     const s = mesh(stand, toon(0x302838), 0.02); s.position.y = 0.6; g.add(s);
     const b = mesh(bowl, toon(0x403550), 0.02); b.position.y = 1.3; g.add(b);
     g.position.set(x, 0, z); scene.add(g);
-    braziers.push(new THREE.Vector3(x, 1.5, z));
+    const fire = new THREE.Vector3(x, 1.5, z); braziers.push(fire);
+    const out = () => { fire.dead = true; }, relit = () => { fire.dead = false; };
+    breakables.push({ mesh: b, mat: 'metal', hp: 60, onBreak: out, onReset: relit }, { mesh: s, mat: 'metal', hp: 50, falls: [{ mesh: b, mat: 'metal', groundY: 0.15 }], onBreak: out, onReset: relit });
   }
 
   // Ворота
@@ -116,6 +119,7 @@ export function buildWorld(scene, fx) {
   const dlm = mesh(doorGeo, doorMat, 0.03); dlm.position.set(1.25, 3, 0); dl.add(dlm); dl.position.set(-2.5, 0, 0.2);
   const drm = mesh(doorGeo, doorMat, 0.03); drm.position.set(-1.25, 3, 0); dr.add(drm); dr.position.set(2.5, 0, 0.2);
   gate.add(dl, dr);
+  breakables.push({ mesh: dlm, mat: 'wood', hp: 160 }, { mesh: drm, mat: 'wood', hp: 160 }, { mesh: skull, mat: 'bone', hp: 80 });
   const darkness = new THREE.Mesh(new THREE.PlaneGeometry(5, 6), new THREE.MeshBasicMaterial({ color: 0x000000 }));
   darkness.position.set(0, 3, -0.3); gate.add(darkness);
   gate.position.set(0, 0, GATE_Z - 1.5);
@@ -142,22 +146,23 @@ export function buildWorld(scene, fx) {
   const gem = mesh(new THREE.OctahedronGeometry(0.4), new THREE.MeshBasicMaterial({ color: 0xd090ff }), 0.02); gem.position.set(0, 4.2, 0.5); throne.add(gem);
   throne.position.set(0, 0, 8.5);
   scene.add(throne);
+  for (const o of throne.children) breakables.push({ mesh: o, mat: o === gem ? 'crystal' : 'stone', hp: o === gem ? 40 : o === back ? 220 : o === seat ? 160 : 50, falls: o === back ? throne.children.filter(x => x !== seat && x !== back).map(x => ({ mesh: x, mat: x === gem ? 'crystal' : 'stone', groundY: 0.15 })) : [] });
 
   // Парящие кристаллы
   const crystals = [];
-  const cg = new THREE.OctahedronGeometry(0.35);
+  const cg = new THREE.OctahedronGeometry(0.35); cg.scale(1, 1.8, 1);
   for (let i = 0; i < 10; i++) {
     const m = mesh(cg, new THREE.MeshBasicMaterial({ color: 0xb468ff }), 0.02);
     const a = Math.random() * Math.PI * 2, rr = 5 + Math.random() * 6;
     m.position.set(Math.cos(a) * rr, 4 + Math.random() * 3, Math.sin(a) * rr);
-    m.scale.y = 1.8;
     scene.add(m); crystals.push({ m, ph: Math.random() * 6, y: m.position.y });
+    breakables.push({ mesh: m, mat: 'crystal', hp: 20 });
   }
 
   const state = { doorOpen: 0, doorTarget: 0 };
   let tAcc = 0;
   return {
-    pillars, braziers, rune, gate,
+    pillars, braziers, rune, gate, breakables,
     openGate(v) { state.doorTarget = v ? 1 : 0; },
     update(dt, time) {
       state.doorOpen += (state.doorTarget - state.doorOpen) * Math.min(1, dt * 2);
@@ -168,6 +173,7 @@ export function buildWorld(scene, fx) {
       if (tAcc > 0.05) {
         tAcc = 0;
         for (const b of braziers) {
+          if (b.dead) continue;
           fx.particles.spawn(b.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4)), new THREE.Vector3(0, 1.4 + Math.random(), 0), Math.random() < 0.3 ? 0xffd0ff : PURPLE, 0.35, 0.7, { drag: 0.5 });
         }
       }

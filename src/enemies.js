@@ -1,6 +1,7 @@
 // Авантюристы, Герой пророчества и снаряды.
 import * as THREE from 'three';
 import { buildCharacter, animate, TYPES } from './characters.js';
+import { buildCreature, hasCreature } from './creatures.js';
 import { ARENA_R, GATE_Z } from './world.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -11,14 +12,17 @@ const BARKS = {
   archer: ['Цель на виду!', 'Не промахнусь!', 'Прикрываю!'],
   mage: ['Огненный шар!', 'Чувствую тёмную ману...', 'Пламя, услышь меня!'],
   priest: ['Свет, защити нас!', 'Я вылечу вас!', 'Держитесь, все!'],
+  undead: ['Кх-х-х...', '*стук костей*', 'Хозяин зовёт...', 'Ш-ш-ш!'],
 };
 const DEATH = ['Невозможно...!', 'Мамочка...', 'Я же только вступил в гильдию...', 'Слишком силён...', 'Отступаем!', 'Кья-а-а!', 'Ещё бы чуть-чуть...'];
 export const pick = a => a[(Math.random() * a.length) | 0];
 
 export class Enemy {
   constructor(game, type, pos, hpMul = 1) {
-    this.game = game; this.type = type; this.def = TYPES[type];
-    this.ch = buildCharacter(type);
+    if (TYPES[type].creature && !hasCreature(TYPES[type].creature)) type = 'skeleton';
+    this.game = game; this.type = type; this.def = TYPES[type]; this.cls = this.def.cls || type;
+    this.ch = this.def.creature ? buildCreature(this.def.creature, this.def.len, this.def.fly || 0) : buildCharacter(type);
+    this.beast = !!this.def.creature; this.undead = !!this.def.undead;
     this.root = this.ch.root;
     this.scale = 0.66;
     this.root.scale.setScalar(this.scale);
@@ -26,22 +30,23 @@ export class Enemy {
     game.scene.add(this.root);
     this.hp = this.maxHp = this.def.hp * hpMul;
     this.vel = new THREE.Vector3();
-    this.anim = { walkPhase: Math.random() * 6, walkAmp: 0, attack: 0, hurt: 0, t: Math.random() * 10, style: type === 'warrior' ? 'melee' : type === 'archer' ? 'bow' : 'cast' };
+    this.anim = { walkPhase: Math.random() * 6, walkAmp: 0, attack: 0, hurt: 0, t: Math.random() * 10, style: this.cls === 'warrior' ? 'melee' : this.cls === 'archer' ? 'bow' : 'cast' };
     this.atkT = 1 + Math.random() * 1.5;
     this.attacking = -1;
     this.stun = 0; this.dead = false; this.deadT = 0; this.gone = false;
     this.flash = 0;
-    this.radius = 0.24; this.height = 0.9;
-    this.range = { warrior: 0.95, archer: 6.5, mage: 6, priest: 7.5 }[type];
+    this.radius = this.beast ? Math.max(0.24, this.def.len * 0.2) : 0.24; this.height = 0.9;
+    this.range = { warrior: this.beast ? 1.05 : 0.95, archer: 6.5, mage: 6, priest: 7.5 }[this.cls];
     this.strafe = Math.random() < 0.5 ? -1 : 1;
     this.hitCd = new Map();
     this.spin = new THREE.Vector3();
     // расчленение, захват и бросок
     this.severed = new Set(); this.held = false; this.thrown = false; this.bleed = 0; this.crippled = false; this.disarmed = false; this.dripT = 0;
-    if (Math.random() < 0.35) game.fx.text(this.headPos(), pick(BARKS[type]), { bubble: true, size: 0.28, life: 1.6, follow: this.root, off: 1.2 });
+    if (this.beast) { game.sfx.creature && game.sfx.creature(this.def.creature); }
+    else if (Math.random() < 0.35) game.fx.text(this.headPos(), pick(this.undead ? BARKS.undead : BARKS[this.cls]), { bubble: true, size: 0.28, life: 1.6, follow: this.root, off: 1.2 });
   }
-  headPos(v = new THREE.Vector3()) { return v.copy(this.root.position).setY(this.root.position.y + 0.72); }
-  center(v = new THREE.Vector3()) { return v.copy(this.root.position).setY(this.root.position.y + 0.45); }
+  headPos(v = new THREE.Vector3()) { return v.copy(this.root.position).setY(this.root.position.y + (this.ch.top || 1.1) * 0.85 * this.scale); }
+  center(v = new THREE.Vector3()) { const c = this.ch; return v.copy(this.root.position).setY(this.root.position.y + (c.fly ? (c.fly + 0.15) : (c.top || 1.3) * 0.5) * this.scale); }
   get airborne() { return this.root.position.y > 0.01 || this.vel.y > 0.01; }
 
   takeHit(dmg, dir, force = 3, opts = {}) {
@@ -61,7 +66,9 @@ export class Enemy {
     this.dead = true; this.deadT = 0;
     this.vel.y = Math.max(this.vel.y, 2.5 + force * 0.3);
     this.spin.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
-    if (Math.random() < 0.45 && !this.severed.has('head')) this.game.fx.text(this.headPos(), pick(DEATH), { bubble: true, size: 0.26, life: 1.3, rise: 0.4 });
+    if (this.beast && this.game.gore && force > 4.5) { this.game.gore.creatureGibs(this, dir, force); this.held = false; this.game.onKill(this); this.gone = true; this.deadT = 2; this.game.scene.remove(this.root); return; }
+    this.game.sfx.death && this.game.sfx.death(this);
+    if (!this.beast && !this.undead && Math.random() < 0.45 && !this.severed.has('head')) this.game.fx.text(this.headPos(), pick(DEATH), { bubble: true, size: 0.26, life: 1.3, rise: 0.4 });
     this.held = false;
     this.ch.setFace && this.ch.setFace('dead');
     this.game.onKill(this);
@@ -131,6 +138,7 @@ export class Enemy {
   update(dt) {
     const g = this.game, a = this.anim;
     a.t += dt;
+    if (this.ch.tick) this.ch.tick(dt, a, this.dead);
     a.hurt = Math.max(0, a.hurt - dt * 3);
     this.flash = Math.max(0, this.flash - dt * 6);
     this.ch.mat.emissive.setRGB(this.flash * 0.9, this.flash * 0.9, this.flash * 0.9);
@@ -186,8 +194,8 @@ export class Enemy {
           return;
         }
       } else if (dist > want + 0.25) move.copy(tmp);
-      else if (dist < want - 0.6 && this.type !== 'warrior') move.copy(tmp).negate();
-      else if (this.type !== 'warrior') move.set(-tmp.z * this.strafe * 0.5, 0, tmp.x * this.strafe * 0.5);
+      else if (dist < want - 0.6 && this.cls !== 'warrior') move.copy(tmp).negate();
+      else if (this.cls !== 'warrior') move.set(-tmp.z * this.strafe * 0.5, 0, tmp.x * this.strafe * 0.5);
       // расталкивание
       for (const o of g.enemies) {
         if (o === this || o.dead) continue;
@@ -206,13 +214,13 @@ export class Enemy {
         a.attack = 0.001;
       }
       if (this.attacking >= 0) {
-        const dur = { warrior: 0.75, archer: 0.9, mage: 1.1, priest: 1.0 }[this.type];
+        const dur = { warrior: this.beast ? 0.6 : 0.75, archer: 0.9, mage: 1.1, priest: 1.0 }[this.cls];
         const prev = this.attacking;
         this.attacking += dt / dur;
         a.attack = Math.min(1, this.attacking);
-        const fireAt = this.type === 'warrior' ? 0.6 : 0.7;
+        const fireAt = this.cls === 'warrior' ? 0.6 : 0.7;
         if (prev < fireAt && this.attacking >= fireAt) this.fire(dist);
-        if (this.attacking >= 1) { this.attacking = -1; a.attack = 0; this.atkT = { warrior: 1.4, archer: 2.6, mage: 3.6, priest: 4.2 }[this.type] * (0.8 + Math.random() * 0.4) / g.difficulty; }
+        if (this.attacking >= 1) { this.attacking = -1; a.attack = 0; this.atkT = { warrior: 1.4, archer: 2.6, mage: 3.6, priest: 4.2 }[this.cls] * (0.8 + Math.random() * 0.4) / g.difficulty; }
       }
     }
     this.physics(dt);
@@ -223,16 +231,17 @@ export class Enemy {
   }
   fire(dist) {
     const g = this.game;
-    if (this.type === 'warrior') {
+    if (this.cls === 'warrior') {
+      if (this.beast && dist < 1.6) { g.sfx.creature && g.sfx.creature(this.def.creature, true); g.damageBoss(this.def.creature === 'rat' || this.def.creature === 'wasp' ? 5 : 8, this); g.fx.impact(this.center().add(tmp.set(0, 0.2, 0)), 'red', 0.4); return; }
       if (dist < 1.35) { g.sfx.hit(false); g.damageBoss(9, this); g.fx.impact(this.center().add(tmp.set(0, 0.3, 0)), 'red', 0.5); }
       else g.sfx.swing(false);
-    } else if (this.type === 'archer') {
+    } else if (this.cls === 'archer') {
       g.projectiles.spawn('arrow', this.center().add(tmp.set(0, 0.2, 0)), g.bossHead, 15, 7, this);
       g.sfx.arrow();
-    } else if (this.type === 'mage') {
+    } else if (this.cls === 'mage') {
       g.projectiles.spawn('fireball', this.headPos().add(tmp.set(0, 0.35, 0)), g.bossHead, 7, 14, this);
       g.sfx.magic();
-    } else if (this.type === 'priest') {
+    } else if (this.cls === 'priest') {
       let best = null;
       for (const o of g.enemies) if (!o.dead && o !== this && o.hp < o.maxHp && (!best || o.hp / o.maxHp < best.hp / best.maxHp)) best = o;
       if (best) {

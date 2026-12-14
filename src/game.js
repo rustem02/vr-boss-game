@@ -5,8 +5,10 @@ import { Sfx } from './audio.js';
 import { buildWorld, START, GATE_Z } from './world.js';
 import { Player } from './player.js';
 import { Hud } from './hud.js';
+import { loadCreatures } from './creatures.js';
 import { Enemy, Projectiles, Hero, pick } from './enemies.js';
 import { PlayerShots } from './magic.js';
+import { Destruct } from './destruct.js';
 import { PURPLE } from './toon.js';
 import { VrControls } from './controls.js';
 import { Gore } from './gore.js';
@@ -15,16 +17,18 @@ import { Powers } from './powers.js';
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 
 const WAVES = [
-  { name: 'Отряд новичков', list: ['warrior', 'warrior', 'warrior', 'warrior'] },
-  { name: 'Гильдия «Рассвет»', list: ['warrior', 'archer', 'warrior', 'archer', 'warrior'] },
-  { name: 'Охотники за сокровищами', list: ['warrior', 'mage', 'archer', 'warrior', 'mage', 'archer', 'warrior'] },
-  { name: 'Рыцари Ордена', list: ['warrior', 'warrior', 'priest', 'archer', 'mage', 'warrior', 'archer', 'priest'] },
-  { name: 'Королевский авангард', list: ['warrior', 'priest', 'mage', 'warrior', 'archer', 'warrior', 'mage', 'archer', 'priest', 'warrior', 'warrior', 'mage'] },
+  { name: 'Отряд новичков', list: ['warrior', 'warrior', 'rat', 'warrior', 'warrior', 'rat'] },
+  { name: 'Укротители зверей', list: ['warrior', 'wolf', 'archer', 'wolf', 'archer', 'spider', 'warrior'] },
+  { name: 'Охотники за сокровищами', list: ['warrior', 'mage', 'archer', 'wasp', 'warrior', 'mage', 'wasp', 'archer', 'warrior'] },
+  { name: 'Некромант и его нежить', list: ['skeleton', 'skeleton', 'mage', 'skeleton', 'skelarcher', 'skeleton', 'skelmage', 'skelarcher', 'skeleton', 'spider'] },
+  { name: 'Рыцари Ордена', list: ['warrior', 'warrior', 'priest', 'archer', 'wolf', 'mage', 'warrior', 'archer', 'priest', 'wolf'] },
+  { name: 'Королевский авангард', list: ['warrior', 'priest', 'mage', 'warrior', 'archer', 'wasp', 'warrior', 'mage', 'archer', 'priest', 'spider', 'warrior', 'warrior', 'mage'] },
 ];
 const WAVE_LINES = [
   ['Повелитель', 'Ещё одна партия глупцов... Подземелье голодно.'],
-  ['Повелитель', 'Гильдия? Сколько бы вас ни было — исход один.'],
+  ['Повелитель', 'Звери чуют, кто здесь хозяин. Их хозяева — нет.'],
   ['Повелитель', 'Сокровищ здесь нет. Только я.'],
+  ['Повелитель', 'Некромант привёл мне моих же мертвецов? Как трогательно.'],
   ['Повелитель', 'Рыцари... Ваши доспехи звенят так громко, когда падают.'],
   ['Повелитель', 'Королевская армия? Значит, король уже в отчаянии.'],
 ];
@@ -36,6 +40,7 @@ export class Game {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(innerWidth, innerHeight);
     renderer.xr.enabled = true;
+    loadCreatures();
     renderer.xr.setReferenceSpaceType('local-floor');
     renderer.xr.setFoveation && renderer.xr.setFoveation(1);
     this.scene = new THREE.Scene();
@@ -52,6 +57,8 @@ export class Game {
     this.enemies = []; this.hero = null; this.souls = []; this.timers = [];
     this.player = new Player(this);
     this.gore = new Gore(this);
+    this.destruct = new Destruct(this);
+    for (const w of this.world.breakables) { const B = this.destruct.add(w.mesh, w); B.onReset = w.onReset || null; }
     this.powers = new Powers(this);
     this.slowmo = 0;
     this.hud = new Hud(this);
@@ -265,6 +272,7 @@ export class Game {
   begin() {
     this.sfx.init();
     this.clearAll();
+    this.destruct.reset();
     const P = this.player;
     P.hp = P.maxHp; P.mana = P.maxMana; P.broken = false; P.disabled = false; P.rageT = 0;
     for (const k in P.cd) P.cd[k] = 0;
@@ -480,6 +488,7 @@ export class Game {
     this.updateBoss();
     this.powers.update(dt, rdt);
     this.gore.update(dt);
+    this.destruct.update(dt);
     this.world.update(dt, this.time);
 
     // таймеры сценария

@@ -211,7 +211,8 @@ export class Gore {
     for (const [k, end] of BONES) {
       if (severed.has(k) || !P[k]) continue;
       const s = P[k].localToWorld(new THREE.Vector3());
-      const e = typeof end === 'string' ? P[end].localToWorld(new THREE.Vector3()) : P[k].localToWorld(new THREE.Vector3(...end));
+      const ov = ch.ends && ch.ends[k];
+      const e = typeof end === 'string' ? P[end].localToWorld(new THREE.Vector3()) : P[k].localToWorld(new THREE.Vector3(...(ov || end)));
       const d = segSegDist(a, b, s, e) - (k === 'torso' ? 0.04 : 0);
       if (d < bd) { bd = d; best = k; }
     }
@@ -237,7 +238,7 @@ export class Gore {
     if (v.length() > 8) v.setLength(8);
     const d = new Debris(this, part, {
       kind: 'gib', vel: v, ang: new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14),
-      radius: info.r * sc * 2.2 + 0.03, mass: info.mass, dmg: 5 + info.mass * 4, life: 16, localCenter: new THREE.Vector3(...info.c), label: info.label || '',
+      radius: info.r * sc * 2.2 + 0.03, mass: info.mass, dmg: 5 + info.mass * 4, life: 16, localCenter: new THREE.Vector3(...((ch.centers && ch.centers[key]) || info.c)), label: info.label || '',
     });
     d.ch = { parts: { [key]: part } }; d.partKey = key;
     this.add(d);
@@ -258,6 +259,24 @@ export class Gore {
     this.add(d);
     e.corpse = d;
     return d;
+  }
+
+  // существо разрубили или раздавили: куски туши и кровь
+  creatureGibs(e, dir, force = 6) {
+    const c = e.center(new THREE.Vector3()), col = e.ch.color || 0x555555, sc = e.ch.len || 1;
+    const n = 4 + ((Math.random() * 3) | 0);
+    for (let i = 0; i < n; i++) {
+      const g = new THREE.DodecahedronGeometry(1, 0); g.scale(1, 0.7, 0.9);
+      const geo = mergeColored([{ g, c: i % 3 === 2 ? (this.enabled ? 0xa01020 : 0x6a2aa8) : col }, { g: new THREE.SphereGeometry(0.6, 6, 4), c: this.enabled ? 0xc0102a : 0x8a40d0, p: [0, 0.35, 0], s: [1, 0.4, 1] }]);
+      const m = partMesh(geo, outlineFor(geo), vcToon(), 0.06);
+      const r = 0.06 + Math.random() * 0.06 * sc;
+      m.scale.setScalar(r); m.position.copy(c).add(tmp.set((Math.random() - 0.5) * 0.4, Math.random() * 0.2, (Math.random() - 0.5) * 0.4));
+      this.scene.add(m);
+      const v = tmp2.set(Math.random() - 0.5, 0.6 + Math.random(), Math.random() - 0.5).normalize().multiplyScalar(2 + Math.random() * 3).addScaledVector(tmp3.copy(dir).setY(0).normalize(), Math.min(4, force * 0.4));
+      this.add(new Debris(this, m, { kind: 'gib', vel: v, ang: new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12), radius: r * 1.1, mass: 0.5, dmg: 4, life: 12 }));
+    }
+    this.splat(c, 1.1); this.spray(c, UP, 30, 3.5, 1, 0.05);
+    this.game.sfx.slice && this.game.sfx.slice(true);
   }
 
   // молот: тело разлетается на части
@@ -284,10 +303,15 @@ export class Gore {
       if (cs.length > 8) cs[0].life = 0.8;
     }
     // ограничиваем количество: убираем самые старые (не те, что в руке)
-    let n = this.list.filter(x => x.kind !== 'prop').length;
-    for (let i = 0; i < this.list.length && n > 50; i++) { const o = this.list[i]; if (o.kind !== 'prop' && !o.held && o.life > 1) { o.life = 0.8; n--; } }
+    const soft = x => x.kind === 'gib' || x.kind === 'corpse';
+    let n = this.list.filter(soft).length;
+    for (let i = 0; i < this.list.length && n > 50; i++) { const o = this.list[i]; if (soft(o) && !o.held && o.life > 1) { o.life = 0.8; n--; } }
   }
-  remove(d) { const i = this.list.indexOf(d); if (i >= 0) this.list.splice(i, 1); this.scene.remove(d.obj); }
+  remove(d) {
+    const i = this.list.indexOf(d); if (i >= 0) this.list.splice(i, 1);
+    this.scene.remove(d.obj);
+    if (!d.dead) { d.dead = true; d.onRemove && d.onRemove(); }
+  }
 
   // разрез трупов и кусков, через которые прошёл клинок
   cutCorpses(a, b, vel, power) {
@@ -316,7 +340,9 @@ export class Gore {
       const { mesh, radius, mass, label } = mk();
       mesh.position.copy(p).setY(radius * 0.6); mesh.rotation.y = Math.random() * 6;
       this.scene.add(mesh);
-      this.add(new Debris(this, mesh, { kind: 'prop', radius, mass, dmg: 8 + mass * 3, life: Infinity, label }));
+      const d = new Debris(this, mesh, { kind: 'prop', radius, mass, dmg: 8 + mass * 3, life: Infinity, label });
+      this.add(d);
+      this.game.destruct?.add(mesh, { mat: label === 'Валун' ? 'stone' : 'wood', debris: d, hp: label === 'Валун' ? 70 : 34 });
     });
   }
   barrel() {
@@ -338,7 +364,7 @@ export class Gore {
   }
 
   clear() {
-    for (const d of this.list) this.scene.remove(d.obj);
+    for (const d of this.list) { this.scene.remove(d.obj); if (!d.dead) { d.dead = true; d.onRemove && d.onRemove(); } }
     this.list.length = 0; this.emitters.length = 0;
     this.drops.clear(); this.decals.clear();
   }
@@ -381,9 +407,12 @@ export class Gore {
         p.y = d.groundY;
         const impact = -v.y;
         if (impact > 3) {
-          if (d.kind !== 'prop') { this.splat(d.center(tmp), Math.min(1.2, impact / 8)); }
+          const hard = d.kind === 'prop' || d.kind === 'shard';
+          if (!hard) { this.splat(d.center(tmp), Math.min(1.2, impact / 8)); }
           g.sfx.thud && g.sfx.thud(Math.min(1, impact / 10));
-          if (d.kind === 'prop') g.fx.particles.burst(p.clone().setY(0.1), 8, 0x8a7a90, 2, 0.1, 0.4, { grav: 6 });
+          if (hard) g.fx.particles.burst(p.clone().setY(0.1), 8, 0x8a7a90, 2, 0.1, 0.4, { grav: 6 });
+          // брошенный предмет разбивается о пол
+          if (d.breakable && (d.kind === 'prop' || d.thrown) && impact > 6.5 && g.destruct) { g.destruct.impact(d.breakable, d.center(new THREE.Vector3()), v.clone(), d.mass); if (d.dead) continue; }
         }
         v.y = impact > 2 ? impact * 0.25 : 0;
         v.x *= 0.55; v.z *= 0.55; d.ang.multiplyScalar(0.6);
@@ -391,7 +420,7 @@ export class Gore {
         if (d.thrown && v.length() < 3) d.thrown = false;
       }
       // стены арены
-      const r = Math.hypot(p.x, p.z), maxR = ARENA_R - 0.25;
+      const r = Math.hypot(p.x, p.z), maxR = d.wallR ?? ARENA_R - 0.25;
       if (r > maxR) { const nx = p.x / r, nz = p.z / r, dn = v.x * nx + v.z * nz; p.x = nx * maxR; p.z = nz * maxR; if (dn > 0) { v.x -= nx * dn * 1.5; v.z -= nz * dn * 1.5; if (dn > 6) g.sfx.thud && g.sfx.thud(0.6); } }
       // попадания брошенным
       if (d.thrown) {
@@ -407,6 +436,7 @@ export class Gore {
             if (!e.isHero && this.enabled) this.spray(c, v.clone().normalize(), 10, 2.5, 0.8, 0.05);
             g.fx.text(c.clone().add(tmp.set(0, 0.4, 0)), 'Бросок!', { color: '#ffb0ff', size: 0.2, life: 0.6 });
             v.multiplyScalar(0.55);
+            if (d.breakable && g.destruct && sp > 7) { g.destruct.impact(d.breakable, c.clone(), v.clone(), d.mass * 0.7); if (d.dead) break; }
           }
         }
       }

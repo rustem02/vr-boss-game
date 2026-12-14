@@ -1,6 +1,7 @@
 // Эффекты: частицы-искры, следы ударов, аниме-вспышки удара, кольца, всплывающий текст.
 import * as THREE from 'three';
 import { canvasTex, PURPLE } from './toon.js';
+import { TIME } from './vfx.js';
 
 const MAXP = 2500;
 
@@ -240,11 +241,11 @@ export class FX {
   bolt(points, color = 0xc080ff, width = 0.05, life = 0.25) {
     const pts = [];
     for (let i = 0; i < points.length - 1; i++) {
-      const a = points[i], b = points[i + 1];
+      const a = points[i], b = points[i + 1], J = Math.min(0.5, a.distanceTo(b) * 0.3);
       const segs = 8;
       for (let s = 0; s < segs; s++) {
         const p = a.clone().lerp(b, s / segs);
-        if (s > 0) p.add(new THREE.Vector3((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5));
+        if (s > 0) p.add(new THREE.Vector3((Math.random() - 0.5) * J, (Math.random() - 0.5) * J, (Math.random() - 0.5) * J));
         pts.push(p);
       }
     }
@@ -260,6 +261,7 @@ export class FX {
   }
 
   update(dt) {
+    TIME.value += dt;
     this.particles.update(dt);
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
