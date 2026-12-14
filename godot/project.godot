@@ -1,0 +1,86 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="Финальный босс"
+config/description="VR: ты — финальный босс подземелья"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+config/icon="res://icon.png"
+
+[autoload]
+
+CanvasHost="*res://src/core/canvas_host.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/vsync/vsync_mode=0
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0.051, 0.027, 0.086, 1)
+
+[xr]
+
+openxr/enabled=true
+openxr/foveation_level=2
+openxr/foveation_dynamic=true
+shaders/enabled=true
+
+[shader_globals]
+
+g_fog={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+g_fog_range={
+"type": "vec2",
+"value": Vector2(14, 34)
+}
+g_hemi_sky={
+"type": "vec3",
+"value": Vector3(0.5, 0.5, 0.5)
+}
+g_hemi_ground={
+"type": "vec3",
+"value": Vector3(0.2, 0.2, 0.2)
+}
+g_dir_dir={
+"type": "vec3",
+"value": Vector3(0.3, 1, 0.5)
+}
+g_dir_col={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+g_pl0_pos={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+g_pl0_col={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+g_pl0_par={
+"type": "vec2",
+"value": Vector2(0, 2)
+}
+g_pl1_pos={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+g_pl1_col={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+g_pl1_par={
+"type": "vec2",
+"value": Vector2(0, 2)
+}

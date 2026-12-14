@@ -1,0 +1,19 @@
+## Глобальный свет и туман (глобальные uniform'ы шейдеров). Цвета: hex sRGB как в three.
+class_name Lights
+extends RefCounted
+
+static func _gs(n: String, v) -> void: RenderingServer.global_shader_parameter_set(n, v)
+static func _lin(c) -> Vector3:
+	var k := T3.col(c); return Vector3(k.r, k.g, k.b)
+
+static func hemi(sky, ground, intensity: float) -> void:
+	_gs("g_hemi_sky", _lin(sky) * intensity); _gs("g_hemi_ground", _lin(ground) * intensity)
+## dir: направление НА источник (как position у DirectionalLight при target в нуле)
+static func directional(color, intensity: float, dir: Vector3) -> void:
+	_gs("g_dir_col", _lin(color) * intensity); _gs("g_dir_dir", dir.normalized())
+static func point(i: int, pos: Vector3, color, intensity: float, distance := 0.0, decay := 2.0) -> void:
+	_gs("g_pl%d_pos" % i, pos); _gs("g_pl%d_col" % i, _lin(color) * intensity); _gs("g_pl%d_par" % i, Vector2(distance, decay))
+static func point_off(i: int) -> void: _gs("g_pl%d_col" % i, Vector3.ZERO)
+static func fog(color, near: float, far: float, on := true) -> void:
+	var c := T3.col(color)
+	_gs("g_fog", Vector4(c.r, c.g, c.b, 1.0 if on else 0.0)); _gs("g_fog_range", Vector2(near, far))

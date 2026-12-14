@@ -1,0 +1,20 @@
+extends Node
+func _ready():
+	for d in Weapons.WEAPONS + Weapons.LOOSE_WEAPONS:
+		var m: M3 = Weapons.buildWeaponMesh(d)
+		print(d.id, " verts=", m.geometry.pos.size(), " aabb=", m.geometry.aabb(), " hits0=", d.hits[0])
+	var r = Weapons.swingPose(Weapons.WEAPONS[0], 0.5)
+	print(r)
+	var g: M3 = Weapons.buildGauntlet(true)
+	print("gaunt ", g.geometry.pos.size(), g.scale)
+	var fx := FX.new(Node3D.new(), null)
+	fx.particles.burst(Vector3.ZERO, 2500, 0xffffff, 3.0, 0.1, 5.0)
+	var t0 := Time.get_ticks_usec()
+	for i in 10: fx.particles.update(0.016)
+	print("particles.update(2500 alive) ms/frame: ", (Time.get_ticks_usec() - t0) / 10000.0)
+	var tr := FX.Trail.new(null)
+	for i in 20: tr.push(Vector3(i, 0, 0), Vector3(i, 1, 0), 1.0)
+	t0 = Time.get_ticks_usec()
+	for i in 10: tr.update(0.016)
+	print("trail.update ms: ", (Time.get_ticks_usec() - t0) / 10000.0, " base=", tr.base.size())
+	get_tree().quit()
