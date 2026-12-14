@@ -31,7 +31,7 @@ const MERGE_DIST = 0.3, MERGE_COST = 55;
 const LOOSE_SPOTS = [[-8.2, 2.4, 0.4], [8.2, 2.4, 2.6], [-6, -6, -0.9], [6, -6, 4.0]];
 const DIS_T = 0.32;        // сборка / распад оружия, сек
 const STUCK_T = 4;         // столько своё брошенное оружие торчит, потом возвращается на спину
-const RECALL_CONE = 0.2;   // угол наведения для призыва оружия в руку
+const RECALL_CONE = 0.3;   // угол наведения для призыва оружия в руку
 const WALL_STICK = 17.3, CEIL = 11.8;
 const tipLen = d => Math.max(...d.hits.map(h => -h[2] + h[3]));
 
@@ -57,7 +57,7 @@ export class Player {
     this.game = game;
     const { camera, scene } = game;
     this.maxHp = 650; this.hp = this.maxHp;
-    this.maxMana = 100; this.mana = this.maxMana;
+    this.maxMana = 200; this.mana = this.maxMana;
     this.cd = { dash: 0, roar: 0, rage: 0, skill: 0, clap: 0, big: 0, rune: 0 };
     this.cdMax = { dash: 2.5, roar: 9, rage: 22, skill: 3.5, clap: 1.5, big: 4, rune: 1 };
     this.rageT = 0; this.broken = false; this.disabled = false; this.bloody = 0;
@@ -98,13 +98,15 @@ export class Player {
   newHand(h) {
     const left = h === 'L', g = this.game;
     const hold = new THREE.Group();
-    const model = new Hand(left); hold.add(model.root);
-    const orb = chargeOrb(0.035); orb.visible = false; hold.add(orb);
+    // поворот кисти: держит оружие — кулак на ребре; пустая — тыльной стороной вверх; заряд — ладонью вперёд
+    const orient = new THREE.Group(); hold.add(orient);
+    const model = new Hand(left); orient.add(model.root);
+    const orb = chargeOrb(0.035); orb.visible = false; orient.add(orb);
     orb.position.set(left ? 0.075 : -0.075, -0.04, -0.03); // перед ладонью
     const shield = shieldMesh(); g.scene.add(shield);
     const trail = new Trail(g.scene, 0xe0b0ff);
     return {
-      h, left, hold, model, orb, shield, trail, slot: null, hidden: 0, prev: [], spellIdx: left ? 1 : 0,
+      h, left, hold, orient, oq: new THREE.Quaternion(), gest: null, velHist: [], model, orb, shield, trail, slot: null, hidden: 0, prev: [], spellIdx: left ? 1 : 0,
       charge: null, finger: null, fingerSt: {}, shieldOn: false, shieldPrev: null, shieldVel: new THREE.Vector3(), bashCd: new Map(),
       guardT: -1, last: {}, vel: new THREE.Vector3(), prevPos: null, hoverSlot: null, raw: { trig: 0, grip: 0, touch: false, thumb: false },
     };
@@ -179,6 +181,15 @@ export class Player {
     const mode = throwVel ? 'throw' : slot.loose ? 'drop' : 'dis';
     const vel = throwVel ? this.aimAssist(m.position, throwVel) : H.vel.clone().multiplyScalar(0.4);
     const f = { slot, mesh: m, def: slot.def, vel, t: 0, mode, hits: new Set(), spin: slot.def.reach ? 0 : (slot.def.heavy ? 14 : 20), thrower: h };
+    if (mode === 'throw' && f.spin) {
+      // ровное вращение «через голову» в плоскости полёта: ось — поперёк скорости, остриё в начале смотрит вверх
+      const ax = new THREE.Vector3().crossVectors(vel, UP);
+      if (ax.lengthSq() < 1e-4) ax.crossVectors(this.forwardFlat(), UP);
+      ax.normalize();
+      const tip = UP.clone().addScaledVector(ax, -UP.dot(ax)).normalize();
+      const Z = tip.clone().negate(), Y = new THREE.Vector3().crossVectors(Z, ax);
+      f.axis = ax; f.ang = 0; f.base = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ax, Y, Z));
+    }
     slot.fly = f; this.flying.push(f);
     if (mode === 'dis') this.unforge(slot);
     if (throwVel) {
@@ -190,7 +201,7 @@ export class Player {
   handPos(h = 'R', v = new THREE.Vector3()) { return this.H[h].hold.getWorldPosition(v); }
 
   resetLoadout() {
-    for (const h of ['R', 'L']) { const H = this.H[h]; H.slot = null; this.stopCharge(h); this.stopFinger(h); H.shieldOn = false; H.shield.visible = false; }
+    for (const h of ['R', 'L']) { const H = this.H[h]; H.slot = null; this.stopCharge(h); this.stopFinger(h); H.shieldOn = false; H.shield.visible = false; H.rune = null; H.gest = null; if (H.stroke) H.stroke.clear(); }
     for (const f of this.flying) this.game.scene.remove(f.mesh);
     this.flying.length = 0; this.merge = null; this.mergeOrb.visible = false; this.stopMergeSnd();
     this.broken = false;
@@ -247,6 +258,64 @@ export class Player {
     return { origin, dir };
   }
   palm(h, v = new THREE.Vector3()) { return this.H[h].orb.getWorldPosition(v); }
+  // куда смотрит ладонь (в мире)
+  palmNormal(h) {
+    const H = this.H[h];
+    return new THREE.Vector3(h === 'R' ? -1 : 1, 0, 0).applyQuaternion(H.orient.getWorldQuaternion(tmpQ)).normalize();
+  }
+  // самая быстрая скорость руки за последние ~0.12 с (бросок не «глохнет» при отпускании)
+  peakVel(h) {
+    const H = this.H[h], now = this.game.time;
+    let best = H.vel.clone();
+    for (const x of H.velHist) if (now - x.t < 0.12 && x.v.lengthSq() > best.lengthSq()) best.copy(x.v);
+    return best;
+  }
+  // лёгкая доводка заклинания к врагу рядом с направлением выстрела
+  spellAssist(from, dir) {
+    let best = null, ba = 0.2;
+    for (const e of this.game.targets()) {
+      if (e.dead) continue;
+      const v = e.center(new THREE.Vector3()).sub(from), d = v.length();
+      if (d > 30 || d < 1) continue;
+      const a = v.normalize().angleTo(dir);
+      if (a < ba) { ba = a; best = v; }
+    }
+    if (best) dir.lerp(best, 0.6).normalize();
+    return dir;
+  }
+  // короткие движения пальцев: выстрел, бросок, хват, отпускание
+  gesture(h, kind) { this.H[h].gest = { kind, at: this.game.time }; }
+  // разворот кисти относительно контроллера: свободная рука — тыльной стороной вверх, при касте — ладонью вперёд
+  orientHand(h, dt) {
+    const H = this.H[h];
+    let mode = 'id';
+    if (this.vr && !H.slot) mode = (H.charge || H.shieldOn || this.merge || this.game.powers.hands[h].tk && this.game.powers.holding(h)) ? 'cast' : 'relax';
+    if (mode === 'id') tmpQ.identity();
+    else {
+      const ray = h === 'L' ? this.game.xr.rayL : this.game.xr.rayR;
+      if (!ray) tmpQ.identity();
+      else {
+        const lq = H.hold.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(ray.getWorldQuaternion(new THREE.Quaternion()));
+        const f = new THREE.Vector3(0, 0, -1).applyQuaternion(lq), u = new THREE.Vector3(0, 1, 0).applyQuaternion(lq);
+        const right = new THREE.Vector3().crossVectors(f, u).normalize();
+        let X, Y;
+        if (mode === 'relax') {
+          const back = u.clone().addScaledVector(right, h === 'R' ? 0.3 : -0.3).normalize();
+          X = h === 'R' ? back : back.clone().negate();
+          const fo = f.clone().addScaledVector(back, -f.dot(back)).normalize();
+          Y = fo.negate();
+        } else {
+          X = h === 'R' ? f.clone().negate() : f.clone();
+          const uo = u.clone().addScaledVector(f, -u.dot(f)).normalize();
+          Y = uo.negate();
+        }
+        const Z = new THREE.Vector3().crossVectors(X, Y);
+        tmpQ.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+      }
+    }
+    H.oq.slerp(tmpQ, Math.min(1, dt * 14));
+    H.orient.quaternion.copy(H.oq);
+  }
 
   // ===== способности =====
   magicBlocked(cost) {
@@ -280,10 +349,12 @@ export class Player {
     if (this.magicBlocked(cost)) return;
     this.mana -= cost;
     const { origin, dir } = this.aim(h);
-    // бросок ладонью: направление чуть смешивается со скоростью руки
-    if (this.vr && H.vel.length() > 2.5) dir.addScaledVector(tmp.copy(H.vel).normalize(), 0.35).normalize();
+    // выстрел из ладони: летит туда, куда смотрит ладонь (в позе заряда она развёрнута по лучу руки), с лёгкой доводкой к врагу
     const from = this.palm(h);
+    if (this.vr) { const pn = this.palmNormal(h); if (pn.dot(dir) > 0.5) dir.lerp(pn, 0.5).normalize(); }
+    this.spellAssist(from, dir);
     castSpell(this.game, C.sp.id, from, dir, 0.6 + 0.9 * k);
+    this.gesture(h, 'fire');
     if (k >= 1) this.game.fx.text(from.clone().addScaledVector(dir, 0.8), 'Полный заряд!', { color: '#ffb0ff', size: 0.14, life: 0.5 });
     this.game.haptic(h, 0.4 + 0.6 * k, 80 + 80 * k);
   }
@@ -544,7 +615,7 @@ export class Player {
     for (const k in this.cd) this.cd[k] = Math.max(0, this.cd[k] - dt);
     this.rageT = Math.max(0, this.rageT - dt);
     this.slamCd -= dt;
-    this.mana = Math.min(this.maxMana, this.mana + dt * (this.rageT > 0 ? 11 : 6));
+    this.mana = Math.min(this.maxMana, this.mana + dt * (this.rageT > 0 ? 22 : 12));
     this.bloody = Math.max(0, this.bloody - dt * 0.12);
 
     let move = new THREE.Vector3(), input;
@@ -627,7 +698,11 @@ export class Player {
     H.hidden = Math.max(0, H.hidden - dt);
     // скорость руки
     const pos = H.hold.getWorldPosition(new THREE.Vector3());
-    if (H.prevPos && dt > 0) H.vel.lerp(tmp.subVectors(pos, H.prevPos).divideScalar(dt), 0.5);
+    if (H.prevPos && dt > 0) {
+      const v = tmp.subVectors(pos, H.prevPos).divideScalar(dt);
+      H.vel.lerp(v, 0.5);
+      H.velHist.push({ v: v.clone(), t: this.game.time }); if (H.velHist.length > 8) H.velHist.shift();
+    }
     H.prevPos = pos;
     const P = g.powers;
 
@@ -644,20 +719,25 @@ export class Player {
       if (near && this.vr) this.draw(h, near);
       else if (lw) this.draw(h, lw, 'pick');
       else if (!H.slot && this.catchFlying(h, pos)) {}
-      else if (!H.slot && !P.holding(h) && this.tryRecall(h)) {}
-      else if (I.finger) this.startFinger(h);
-      else {
-        const res = P.grab(h, { point: this.vr && !I.touch });
-        if (res === 'point') this.startFinger(h);
+      else if (!this.vr && I.finger) this.startFinger(h);
+      else if (!H.slot && !P.holding(h)) {
+        // хват = общий телекинез: ближайшая по направлению руки цель — враг, существо, тело, предмет или оружие
+        const wpn = this.recallTarget(h), obj = P.grab(h, { probe: true });
+        if (obj === 'grab') {}                       // рядом что-то — просто схватили рукой
+        else if (wpn && (!obj || wpn.ang <= obj.ang)) this.tryRecall(h, wpn.slot);
+        else if (obj) P.grab(h, { take: obj.o });
+        else P.heroCheck(h);
+        this.gesture(h, 'grab');
       }
       if (H.charge && (H.slot || P.holding(h) || H.finger)) this.stopCharge(h);
     }
     if (!I.grip && L.grip) {
       if (H.slot && this.vr) {
-        const sp = H.vel.length();
-        this.letGo(h, sp > 3.2 ? H.vel.clone().multiplyScalar(2.2).add(tmp.set(0, 1, 0)) : null);
+        const pk = this.peakVel(h), sp = pk.length();
+        this.letGo(h, sp > 3 ? pk.multiplyScalar(2.3).add(tmp.set(0, 1.2, 0)) : null);
+        this.gesture(h, sp > 3 ? 'throw' : 'open');
       }
-      if (P.holding(h)) P.release(h);
+      if (P.holding(h)) { if (H.vel.length() > 3) this.gesture(h, 'throw'); else this.gesture(h, 'open'); P.release(h); }
       this.stopFinger(h);
     }
     if (H.finger) {
@@ -712,6 +792,7 @@ export class Player {
     this.updateShield(h, shield, dt);
 
     // --- поза пальцев ---
+    this.orientHand(h, dt);
     this.poseHand(h, I);
     H.model.update(dt);
     // оружие вырастает в руке
@@ -743,13 +824,13 @@ export class Player {
       const p = this.runePoint(h);
       if (!R.drawing && (R.t > 0.22 || p.distanceTo(R.start) > 0.05)) {
         R.drawing = true;
-        if (!this.stroke) this.stroke = new RuneStroke(g.scene);
-        this.stroke.start(R.start); this.strokeHand = h;
+        if (!H.stroke) H.stroke = new RuneStroke(g.scene);
+        H.stroke.start(R.start);
         g.sfx.tone(700, 0.15, 0.04, 'sine', 1.5);
       }
-      if (R.drawing && this.strokeHand === h) {
-        if (this.stroke.add(p) && this.vr && Math.random() < 0.3) g.haptic(h, 0.12, 10);
-        this.stroke.update(g.time);
+      if (R.drawing) {
+        if (H.stroke.add(p) && this.vr && Math.random() < 0.3) g.haptic(h, 0.12, 10);
+        H.stroke.update(g.time);
         if (Math.random() < 0.4) g.fx.particles.spawn(p, tmp.set(0, 0.2, 0), 0xe0b0ff, 0.04, 0.3, { star: true });
       }
       return;
@@ -757,9 +838,9 @@ export class Player {
     // отпустили кнопку
     H.rune = null;
     if (!R.drawing) { this.nextSpell(h, 1); return; }
-    if (this.strokeHand !== h) return;
-    const pts = this.stroke.pts.slice();
-    this.stroke.clear();
+    const pts = H.stroke.pts.slice();
+    H.stroke.clear();
+    this.gesture(h, 'fire');
     let len = 0; for (let i = 1; i < pts.length; i++) len += pts[i].distanceTo(pts[i - 1]);
     if (len < 0.12) return;
     const cost = THREE.MathUtils.clamp(8 + 20 * len, 15, 45);
@@ -784,10 +865,10 @@ export class Player {
     return best;
   }
   // Призыв: открытая рука, направленная на своё брошенное или чужое оружие, притягивает его в ладонь
-  tryRecall(h) {
+  recallTarget(h) {
     const { origin, dir } = this.aim(h);
     let best = null, ba = RECALL_CONE;
-    const cand = [...this.flying.filter(f => f.mode !== 'recall').map(f => f.slot), ...this.loose.filter(L => !L.hand && !L.fly)];
+    const cand = [...this.flying.filter(f => f.mode !== 'recall').map(f => f.slot), ...this.loose.filter(L => !L.hand && (!L.fly || L.fly.mode === 'stuck'))];
     for (const s of cand) {
       const c = s.mesh.localToWorld(tmp.set(0, 0, -tipLen(s.def) * 0.4));
       const v = tmp2.subVectors(c, origin), dist = v.length();
@@ -795,7 +876,10 @@ export class Player {
       const ang = v.normalize().angleTo(dir) - Math.min(0.1, 0.6 / dist);
       if (ang < ba) { ba = ang; best = s; }
     }
-    if (!best) return false;
+    return best ? { slot: best, ang: ba } : null;
+  }
+  tryRecall(h, best) {
+    if (!best) { const t = this.recallTarget(h); if (!t) return false; best = t.slot; }
     let f = best.fly;
     if (!f) {
       f = { slot: best, mesh: best.mesh, def: best.def, vel: new THREE.Vector3(0, 3, 0), t: 0, mode: 'recall', hits: new Set(), spin: 0, thrower: h };
@@ -811,7 +895,7 @@ export class Player {
   // Подправить бросок к ближайшему врагу в узком конусе (с учётом падения)
   aimAssist(from, vel) {
     const sp = Math.max(14, vel.length()), dir = tmp.copy(vel).normalize();
-    let best = null, ba = 0.3;
+    let best = null, ba = 0.42;
     for (const e of this.game.targets()) {
       if (e.dead) continue;
       const c = e.center(new THREE.Vector3()), v = c.clone().sub(from), d = v.length();
@@ -877,18 +961,48 @@ export class Player {
   }
 
   poseHand(h, I) {
-    const H = this.H[h], M = H.model, P = this.game.powers;
+    const H = this.H[h], M = H.model, P = this.game.powers, t = this.game.time;
     const raw = H.raw || {};
-    if (H.slot) M.pose({ index: 1, middle: 1, ring: 1, pinky: 1, thumb: 1, up: 0, wrap: true, wrapR: H.slot.def.gripR, spread: 0 });
-    else if (H.finger) M.pose({ index: 0, middle: 1, ring: 1, pinky: 1, thumb: 0.9, up: 0.3, wrap: false, spread: 0 });
-    else if (P.holding(h)) { const tk = P.hands[h].tk; M.pose({ index: tk ? 0.55 : 0.75, middle: tk ? 0.6 : 0.75, ring: tk ? 0.65 : 0.75, pinky: tk ? 0.7 : 0.75, thumb: 0.55, up: 0, wrap: false, spread: tk ? 0.8 : 0.3 }); }
-    else if (H.charge || H.shieldOn) M.pose({ index: 0.08, middle: 0.1, ring: 0.12, pinky: 0.15, thumb: 0.05, up: 0, wrap: false, spread: 1 });
-    else if (!this.vr) M.pose({ index: 0.45, middle: 0.5, ring: 0.55, pinky: 0.6, thumb: 0.4, up: 0.5, wrap: false, spread: 0.2 });
+    const tw = i => Math.sin(t * 37 + i * 1.7) * 0.04;      // дрожь пальцев от силы
+    let o;
+    if (H.slot) o = { index: 1, middle: 1, ring: 1, pinky: 1, thumb: 1, up: 0, wrap: true, wrapR: H.slot.def.gripR, spread: 0 };
+    else if (H.finger) o = { index: 0, middle: 1, ring: 1, pinky: 1, thumb: 0.9, up: 0.3, wrap: false, spread: 0 };
+    else if (H.rune && H.rune.drawing) o = { index: 0, middle: 0.85, ring: 0.9, pinky: 0.95, thumb: 0.7, up: 0.2, wrap: false, spread: 0 };
+    else if (P.holding(h)) {
+      const tk = P.hands[h].tk;
+      o = tk ? { index: 0.45 + tw(0), middle: 0.5 + tw(1), ring: 0.55 + tw(2), pinky: 0.6 + tw(3), thumb: 0.4, up: 0, wrap: false, spread: 1.1 }
+        : { index: 0.75, middle: 0.75, ring: 0.75, pinky: 0.75, thumb: 0.55, up: 0, wrap: false, spread: 0.3 };
+    } else if (H.charge || this.merge) {
+      // заряд: пальцы «когтем», чем сильнее заряд — тем сильнее сжаты и дрожат
+      const k = this.merge ? 1 : Math.min(1, H.charge.t / H.charge.sp.charge);
+      const c = 0.1 + 0.3 * k, a = 1 + 2 * k;
+      o = { index: c + tw(0) * a, middle: c + 0.03 + tw(1) * a, ring: c + 0.06 + tw(2) * a, pinky: c + 0.09 + tw(3) * a, thumb: 0.15, up: 0, wrap: false, spread: 1.3 };
+    } else if (H.shieldOn) o = { index: 0.02, middle: 0.02, ring: 0.03, pinky: 0.05, thumb: 0.05, up: 0, wrap: false, spread: 1.5 };
+    else if (!this.vr) o = { index: 0.45, middle: 0.5, ring: 0.55, pinky: 0.6, thumb: 0.4, up: 0.5, wrap: false, spread: 0.2 };
     else {
-      // свободная рука повторяет пальцы игрока: курок — указательный, хват — остальные
-      const t = Math.max(raw.trig || 0, I.touch ? 0.28 : 0), gr = raw.grip || 0;
-      M.pose({ index: t, middle: gr, ring: gr, pinky: gr, thumb: raw.thumb ? 0.9 : 0.25, up: gr > 0.6 && !raw.thumb ? 1 : 0, wrap: false, spread: (1 - gr) * 0.5 });
+      // свободная рука: пальцы вытянуты и чуть разведены, курок сгибает указательный, хват — остальные; лёгкое «дыхание» пальцев
+      const tr = Math.max(raw.trig || 0, I.touch ? 0.15 : 0), gr = raw.grip || 0;
+      const w = i => (Math.sin(t * 1.6 + i * 0.9) + 1) * 0.03;
+      o = { index: tr + w(0), middle: gr + w(1), ring: gr + w(2), pinky: gr + w(3), thumb: raw.thumb ? 0.3 : 0.12 + gr * 0.5, up: 0, wrap: false, spread: 1.2 * (1 - gr) };
     }
+    // жесты поверх позы
+    const G = H.gest;
+    if (G) {
+      const age = t - G.at;
+      const D = { fire: 0.3, throw: 0.35, open: 0.25, grab: 0.18 }[G.kind] || 0.3;
+      if (age > D) H.gest = null;
+      else if (!H.slot || G.kind === 'grab') {
+        const k = 1 - age / D;
+        if (G.kind === 'grab') for (const n of ['index', 'middle', 'ring', 'pinky']) o[n] = Math.min(1.1, o[n] + 0.35 * k);
+        else {
+          // пальцы резко раскрываются и разлетаются в стороны
+          for (const n of ['index', 'middle', 'ring', 'pinky']) o[n] = o[n] * (1 - k);
+          o.thumb = o.thumb * (1 - k); o.spread = Math.max(o.spread || 0, 1.7 * k);
+          if (G.kind === 'throw' || G.kind === 'fire') o.up = 0;
+        }
+      }
+    }
+    M.pose(o);
   }
 
   updateMerge(input, dt, was = {}) {
@@ -977,6 +1091,11 @@ export class Player {
         if (F.mode === 'drop') F.vel.multiplyScalar(Math.max(0, 1 - dt * 1.5));
         m.position.addScaledVector(F.vel, dt);
         if (F.mode === 'drop') m.quaternion.slerp(this.lyingQuat(m, tmpQ.clone()), Math.min(1, dt * 4));
+        else if (F.spin && F.axis) {
+          F.ang += F.spin * dt;
+          tmpQ.setFromAxisAngle(F.axis, -F.ang).multiply(F.base);
+          if (F.t < 0.15) m.quaternion.slerp(tmpQ, Math.min(1, dt * 22)); else m.quaternion.copy(tmpQ);
+        }
         else if (F.spin) { tmpQ.setFromAxisAngle(tmp.set(1, 0, 0), -F.spin * dt); m.quaternion.multiply(tmpQ); }
         else { tmp.copy(m.position).sub(F.vel); m.lookAt(tmp); }
         if (F.mode !== 'drop') this.flyHits(F);

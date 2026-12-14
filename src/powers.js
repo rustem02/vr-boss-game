@@ -7,7 +7,7 @@ const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Ve
 const UP = new THREE.Vector3(0, 1, 0);
 
 const REACH_VR = 0.5, REACH_DESK = 2.4;
-const TK_RANGE = 22, TK_CONE = 0.24, TK_COST = 5, PUSH_COST = 15;
+const TK_RANGE = 24, TK_CONE = 0.3, TK_COST = 5, PUSH_COST = 15;
 
 // Обёртка над тем, что держим: живой враг или обломок (кусок тела, труп, предмет).
 function isEnemy(o) { return o && o.ch && o.takeHit; }
@@ -53,10 +53,12 @@ export class Powers {
   centerOf(o, v) { return o.center(v); }
 
   // ===== Захват =====
-  // opts.point: рука показывает пальцем — если рядом нечего схватить, вернуть 'point' (магия пальца)
+  // opts.probe: если рядом с ладонью есть что схватить — схватить ('grab'), иначе вернуть лучшую цель телекинеза { o, ang } без захвата
+  // opts.take: взять эту цель телекинезом
   grab(h, opts = {}) {
     const g = this.game, P = g.player, H = this.hands[h];
     if (H.obj || P.disabled || !g.running || P.H[h].slot) return;
+    if (opts.take) return this.tkTake(h, opts.take);
     const a = this.anchor(h, new THREE.Vector3());
     const reach = g.vr ? REACH_VR : REACH_DESK;
     let best = null, bd = reach;
@@ -65,8 +67,15 @@ export class Powers {
       if (d < bd) { bd = d; best = o; }
     }
     if (best) { this.take(h, best, false); return 'grab'; }
-    if (opts.point) return 'point';
-    // телекинез: ближайшая цель вдоль луча руки
+    const tb = this.tkTarget(h);
+    if (opts.probe) return tb;
+    if (tb) return this.tkTake(h, tb.o);
+    this.heroCheck(h);
+    return null;
+  }
+  // лучшая цель телекинеза вдоль луча руки: враги, существа, тела, части тел, предметы и обломки
+  tkTarget(h) {
+    const P = this.game.player;
     const { origin, dir } = P.aim(h);
     let tbest = null, ts = TK_CONE;
     for (const o of this.candidates()) {
@@ -76,15 +85,17 @@ export class Powers {
       const ang = tmp2.normalize().angleTo(dir) - Math.min(0.08, 0.5 / dist);
       if (ang < ts) { ts = ang; tbest = o; }
     }
-    if (tbest) {
-      if (P.mana < 6) { g.hud.toast('Мало маны для телекинеза'); return; }
-      this.take(h, tbest, true);
-      H.dist = THREE.MathUtils.clamp(tbest.center(tmp).distanceTo(origin), 1.8, 9);
-      g.sfx.magic();
-      return 'tk';
-    }
-    this.heroCheck(h);
-    return null;
+    return tbest ? { o: tbest, ang: ts } : null;
+  }
+  tkTake(h, o) {
+    const g = this.game, P = g.player, H = this.hands[h];
+    if (P.mana < 6) { g.hud.toast('Мало маны для телекинеза'); return null; }
+    const { origin } = P.aim(h);
+    this.take(h, o, true);
+    H.dist = THREE.MathUtils.clamp(o.center(tmp).distanceTo(origin), 1.6, 12);
+    H.pull = g.vr; // в VR цель сама летит к руке
+    g.sfx.magic();
+    return 'tk';
   }
   heroCheck(h) {
     const g = this.game, hero = g.hero; if (!hero || hero.dead) return;
@@ -198,8 +209,9 @@ export class Powers {
       if (H.tk) {
         const { origin, dir } = P.aim(h);
         if (g.vr) {
-          // рывок рукой к себе — притянуть, рывок от себя — откинуть
+          // цель сама подлетает к руке; рывок к себе — быстрее, рывок от себя — откинуть
           const along = H.vel.dot(dir);
+          if (H.pull) H.dist = Math.max(1.5, H.dist - dt * Math.max(4, H.dist * 2.2));
           if (along < -1.8) H.dist = Math.max(1.4, H.dist + along * dt * 2.2);
           if (along > 4.5 && H.dist > 1) { this.fling(h, dir, Math.min(30, 12 + along * 2)); continue; }
         } else H.dist += (2 - H.dist) * Math.min(1, dt * 2.5);

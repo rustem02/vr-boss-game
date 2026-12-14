@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { FX } from './fx.js';
 import { Sfx } from './audio.js';
+import { VrMenu } from './menu.js';
 import { buildWorld, START, GATE_Z } from './world.js';
 import { Player } from './player.js';
 import { Hud } from './hud.js';
@@ -64,6 +65,8 @@ export class Game {
     this.slowmo = 0;
     this.hud = new Hud(this);
     this.vrControls = new VrControls(this);
+    this.snapAngle = Math.PI / 6;
+    this.menu = new VrMenu(this);
     this.player.bindDesktop(canvas);
     this.bossPos = new THREE.Vector3(); this.bossHead = new THREE.Vector3(); this.bossCenter = new THREE.Vector3();
     this.time = 0; this.timeScale = 1; this.hitStop = 0; this.shakeAmt = 0;
@@ -147,7 +150,13 @@ export class Game {
         trig: pressed(0), touch: touched(0), grip: pressed(1), cycle: false, guard: false,
         raw: { trig: val(0), grip: val(1), thumb: touched(3) || touched(4) || touched(5) || touched(6) },
       };
-      if (!this.running || this.state === 'ending') {
+      if (this.menu.open) {
+        // меню: игра на паузе, руки ничего не делают; правый курок — выбор, клик левого стика — закрыть
+        out.hands[k].trig = out.hands[k].grip = false;
+        if (h === 'right' && edge(0)) out.menuClick = true;
+        if (h === 'left' && edge(3)) out.menuToggle = true;
+      } else if (!this.running || this.state === 'ending') {
+        if (h === 'left' && edge(3)) out.menuToggle = true;
         out.hands[k].trig = out.hands[k].grip = false;
         if (edge(0) && h === 'right' && (this.state === 'ending' || this.state === 'title')) this.begin();
       } else {
@@ -158,9 +167,9 @@ export class Game {
             const f = P.forwardFlat(), r = tmp2.set(-f.z, 0, f.x);
             out.move.addScaledVector(f, -ax[1]).addScaledVector(r, ax[0]);
           }
-          if (edge(3)) this.vrControls.toggle();
+          if (edge(3)) out.menuToggle = true;
         } else {
-          if (this.xr.turnReady && Math.abs(ax[0]) > 0.7) { this.snapTurn(ax[0] > 0 ? -Math.PI / 6 : Math.PI / 6); this.xr.turnReady = false; }
+          if (this.xr.turnReady && Math.abs(ax[0]) > 0.7) { this.snapTurn(ax[0] > 0 ? -this.snapAngle : this.snapAngle); this.xr.turnReady = false; }
           if (Math.abs(ax[0]) < 0.3 && Math.abs(ax[1]) < 0.3) this.xr.turnReady = true;
           if (this.xr.turnReady && ax[1] < -0.75 && Math.abs(ax[0]) < 0.5) { P.tryRoar(); this.xr.turnReady = false; }
           if (this.xr.turnReady && ax[1] > 0.75 && Math.abs(ax[0]) < 0.5) { P.tryRage(); this.xr.turnReady = false; }
@@ -169,7 +178,9 @@ export class Game {
       }
       for (let i = 0; i < gp.buttons.length; i++) prev[i] = pressed(i);
     }
-    if (this.pendingDash) { this.pendingDash = false; P.tryDash(out.move); }
+    if (this.pendingDash) { this.pendingDash = false; if (!this.menu.open) P.tryDash(out.move); }
+    if (out.menuToggle) this.menu.toggle();
+    else this.menu.update(!!out.menuClick);
     return out;
   }
   snapTurn(a) {
@@ -480,12 +491,14 @@ export class Game {
     const rdt = Math.min(0.05, this.clock.getDelta());
     this.hitStop -= rdt;
     this.slowmo -= rdt;
-    const dt = rdt * this.timeScale * (this.hitStop > 0 ? 0.08 : 1) * (this.slowmo > 0 ? 0.3 : 1);
-    this.time += rdt;
     const xrIn = this.vr ? this.readXR() : null;
+    if (!this.vr && this.menu.open) this.menu.close();
+    const paused = this.menu.open;
+    const dt = paused ? 0 : rdt * this.timeScale * (this.hitStop > 0 ? 0.08 : 1) * (this.slowmo > 0 ? 0.3 : 1);
+    if (!paused) this.time += rdt;
     this.scene.updateMatrixWorld();
     this.updateBoss();
-    if (this.running) this.player.update(rdt, xrIn); else this.player.updateBody(rdt);
+    if (this.running && !paused) this.player.update(rdt, xrIn); else this.player.updateBody(rdt);
     this.updateBoss();
     this.powers.update(dt, rdt);
     this.gore.update(dt);
