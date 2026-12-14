@@ -7,7 +7,7 @@ import { RuneStroke, castRune } from './runes.js';
 import { WEAPONS, LOOSE_WEAPONS, buildWeaponMesh, swingPose, setDissolve } from './weapons.js';
 import { SPELLS, BIG, castSpell, castBig, fingerTick, fingerStop, weaponSkill, aoe, clapWave } from './magic.js';
 import { Trail } from './fx.js';
-import { ARENA_R } from './world.js';
+import { ARENA_R, keepIn, regionAt } from './world.js';
 import { PURPLE, PURPLE_HOT } from './toon.js';
 import { Hand } from './hands.js';
 
@@ -561,6 +561,7 @@ export class Player {
       if (k === 'KeyT') { const h = this.H.R.slot ? 'R' : this.H.L.slot ? 'L' : null; if (h) { const { dir } = this.aim(h); this.letGo(h, dir.multiplyScalar(18).add(tmp.set(0, 1.2, 0))); } }
       if (k === 'KeyV') this.game.powers.push('L');
       if (k === 'KeyB') this.game.gore.toggle();
+      if (k === 'KeyO' || k === 'Enter') this.game.castle.pullLever('key');
     });
     addEventListener('keyup', e => { this.keys.delete(e.code); });
     dom.addEventListener('mousedown', e => {
@@ -579,6 +580,16 @@ export class Player {
       this.pitch = Math.max(-1.2, Math.min(1.0, this.pitch));
     });
     dom.addEventListener('wheel', e => { if (this.game.running) this.nextSpell('L', e.deltaY > 0 ? 1 : -1); }, { passive: true });
+  }
+  // после перехода в другую комнату: сбросить скорости рук, иначе рывок на сотни метров считается ударом или броском
+  teleported() {
+    for (const h of ['R', 'L']) {
+      const H = this.H[h];
+      H.prevPos = null; H.velHist.length = 0; H.prev = []; H.vel && H.vel.set(0, 0, 0);
+      if (H.trail) { H.trail.base.length = 0; H.trail.tip.length = 0; H.trail.age.length = 0; }
+      if (H.rune) { H.rune = null; if (H.stroke) H.stroke.clear(); }
+    }
+    this.dash = null;
   }
   // 1–5: взять оружие в правую руку (кинжалы — в обе), повтор или X — убрать за спину
   deskWeapon(i) {
@@ -649,8 +660,10 @@ export class Player {
       if (this.dash.t > 0.18) this.dash = null;
     }
     g.camera.getWorldPosition(tmp);
-    const r = Math.hypot(tmp.x, tmp.z), maxR = ARENA_R - 0.6;
-    if (r > maxR) { const k = (r - maxR) / r; g.dolly.position.x -= tmp.x * k; g.dolly.position.z -= tmp.z * k; }
+    tmp3.copy(tmp);
+    keepIn(tmp3, 0.35, ARENA_R - 0.6);
+    if (g.castle) g.castle.pushOut(tmp3, 0.3);
+    g.dolly.position.x += tmp3.x - tmp.x; g.dolly.position.z += tmp3.z - tmp.z;
     g.dolly.updateMatrixWorld(true);
 
     this.updateBody(dt);
@@ -1101,12 +1114,13 @@ export class Player {
         if (F.mode !== 'drop') this.flyHits(F);
         if (F.hits.size >= 4 && F.mode === 'throw') { F.mode = 'fall'; F.vel.multiplyScalar(0.3); }
         if (F.mode === 'throw' && F.t > 3) F.mode = 'fall';
-        if (m.position.y > CEIL) { m.position.y = CEIL; F.vel.y = -Math.abs(F.vel.y) * 0.3; }
-        const r = Math.hypot(m.position.x, m.position.z);
+        const room = regionAt(m.position.x, m.position.z);
+        const ceil = room ? room.h - 0.15 : CEIL;
+        if (m.position.y > ceil) { m.position.y = ceil; F.vel.y = -Math.abs(F.vel.y) * 0.3; }
         let hitPillar = false;
-        for (const pl of g.world.pillars || []) if (Math.hypot(m.position.x - pl.x, m.position.z - pl.z) < 0.75 && m.position.y < 9) hitPillar = true;
-        if (r > WALL_STICK || hitPillar) {
-          if (r > WALL_STICK) m.position.multiplyScalar(WALL_STICK / r).setY(m.position.y);
+        if (!room) for (const pl of g.world.pillars || []) if (Math.hypot(m.position.x - pl.x, m.position.z - pl.z) < 0.75 && m.position.y < 9) hitPillar = true;
+        const wallHit = keepIn(m.position, room ? 0.12 : 0, WALL_STICK);
+        if (wallHit || hitPillar) {
           this.stick(F, 'wall');
         } else if (m.position.y < 0.12) {
           m.position.y = 0.12;
@@ -1164,7 +1178,7 @@ export class Player {
       const c = e.center(new THREE.Vector3());
       if (segPointDist(a, b, c) < r + e.radius + 0.15) {
         F.hits.add(e);
-        g.hitEnemy(e, d.dmg * 1.1 * this.dmgMult, F.vel.clone(), d.heavy ? 6 : 4, { src: 'weaponThrow', at: c.clone(), cut: d.blunt ? null : { a: a.clone(), b: b.clone() }, blunt: !!d.blunt, heavy: d.heavy, crit: true });
+        g.hitEnemy(e, d.dmg * 1.1 * this.dmgMult * (F.slot.tempered ? 1.5 : 1), F.vel.clone(), d.heavy ? 6 : 4, { src: 'weaponThrow', at: c.clone(), cut: d.blunt ? null : { a: a.clone(), b: b.clone() }, blunt: !!d.blunt, heavy: d.heavy, crit: true });
         g.sfx.hit(d.heavy);
         if (d.heavy) F.vel.multiplyScalar(0.7);
       }
@@ -1211,7 +1225,7 @@ export class Player {
             e.hitCd.set(key, this.vr ? 0.45 : 1);
             const k = Math.min(1.5, Math.max(0.55, speed / d.ref));
             const crit = speed > d.ref * 1.5;
-            const dmg = d.dmg * k * this.dmgMult * (crit ? 1.5 : 1);
+            const dmg = d.dmg * k * this.dmgMult * (crit ? 1.5 : 1) * (H.slot.tempered ? 1.5 : 1);
             g.hitEnemy(e, dmg, vel.lengthSq() > 1e-6 ? vel : this.forwardFlat(), (d.heavy ? 5 : 3) * k, { src: 'melee', crit, heavy: d.heavy, blunt: !!d.blunt, at: wp.clone(), cut });
             g.haptic(hk, d.heavy ? 1 : 0.6, d.heavy ? 90 : 50);
           }

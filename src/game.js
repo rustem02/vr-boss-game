@@ -14,6 +14,7 @@ import { PURPLE } from './toon.js';
 import { VrControls } from './controls.js';
 import { Gore } from './gore.js';
 import { Powers } from './powers.js';
+import { Castle } from './castle.js';
 
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 
@@ -67,6 +68,8 @@ export class Game {
     this.vrControls = new VrControls(this);
     this.snapAngle = Math.PI / 6;
     this.menu = new VrMenu(this);
+    this.castle = new Castle(this);
+    this.wavesTotal = WAVES.length; this.gateT = Infinity;
     this.player.bindDesktop(canvas);
     this.bossPos = new THREE.Vector3(); this.bossHead = new THREE.Vector3(); this.bossCenter = new THREE.Vector3();
     this.time = 0; this.timeScale = 1; this.hitStop = 0; this.shakeAmt = 0;
@@ -248,6 +251,7 @@ export class Game {
   }
   onKill(e) {
     this.stats.kills++;
+    this.castle.note('kills');
     this.combo.n = this.combo.t > 0 ? this.combo.n + 1 : 1;
     this.combo.t = 2.5;
     this.stats.bestCombo = Math.max(this.stats.bestCombo, this.combo.n);
@@ -300,12 +304,32 @@ export class Game {
     document.body.classList.add('playing'); document.body.classList.remove('ended');
     this.sfx.startMusic('dark');
     this.gore.spawnProps();
+    this.castle.clearTemper();
+    this.castle.reset();
     this.waveIdx = -1;
-    this.state = 'intro';
-    this.hud.title('ФИНАЛЬНЫЙ БОСС', 'Ты — Повелитель этого подземелья', 3.5);
+    this.toHome(true);
+    this.hud.title('ФИНАЛЬНЫЙ БОСС', 'Это твой замок. Осмотрись, а когда будешь готов — дёрни рычаг «Открыть ворота»', 5);
     this.hud.say(SEER, 'Когда тьма поглотит сотню храбрецов, придёт Герой пророчества...', 4);
-    this.hud.say('Повелитель', 'Пророчества... Пусть приходят. Все до единого.', 3.5);
-    this.later(7.5, () => this.nextWave());
+    this.hud.say('Скелет-дворецкий', 'Доброе утро, сир. Герои толпятся у ворот. Можно не спешить: пусть помёрзнут.', 4.5);
+  }
+  // мирное время в замке: ворота закрыты, двери в комнаты открыты
+  gateDelay() { const v = this.menu.settings.gate ?? 60; return v > 0 ? v : Infinity; }
+  toHome(first = false) {
+    this.state = 'home';
+    this.world.openGate(false);
+    this.gateT = this.gateDelay();
+    this.gateWarned = false;
+    if (!first) {
+      this.castle.clearTemper();
+      const last = this.waveIdx >= WAVES.length - 1;
+      this.hud.title('Передышка', last ? 'За воротами — Герой пророчества. Ворота откроешь сам, когда будешь готов' : 'Двери замка открыты. Ворота откроются по рычагу или сами', 4);
+    }
+  }
+  openGates() {
+    if (this.state !== 'home' || !this.running) return;
+    if (this.castle.room) return;
+    this.gateT = 0;
+    this.nextWave();
   }
   clearAll() {
     for (const e of this.enemies) e.dispose();
@@ -340,6 +364,7 @@ export class Game {
   }
   fallen() {
     this.state = 'fallen';
+    this.castle.note('falls');
     this.player.disabled = true;
     this.hud.title('Подземелье пало раньше срока', 'Пророчество не терпит спешки. Попробуй волну снова.', 4);
     this.fx.fadeTarget = 0.7;
@@ -347,7 +372,7 @@ export class Game {
       for (const e of this.enemies) e.dispose(); this.enemies.length = 0; this.projectiles.clear();
       this.powers.reset();
       const P = this.player; P.hp = P.maxHp; P.mana = P.maxMana; P.disabled = false;
-      this.fx.fadeTarget = 0; this.waveIdx--; this.nextWave();
+      this.fx.fadeTarget = 0; this.waveIdx--; this.toHome();
     });
   }
   waveCleared() {
@@ -356,7 +381,8 @@ export class Game {
     const P = this.player;
     P.hp = Math.min(P.maxHp, P.hp + P.maxHp * 0.2);
     this.hud.title('Волна отбита!', `Повержено: ${this.stats.kills}`, 3);
-    this.later(4.5, () => this.nextWave());
+    this.castle.note('waves');
+    this.later(3.5, () => { if (this.state === 'between') this.toHome(); });
   }
 
   heroIntro() {
@@ -507,6 +533,22 @@ export class Game {
 
     // таймеры сценария
     for (let i = this.timers.length - 1; i >= 0; i--) { const tm = this.timers[i]; tm.t -= dt; if (tm.t <= 0) { this.timers.splice(i, 1); tm.fn(); } }
+
+    // мирное время: таймер ворот
+    if (this.state === 'home' && this.running && !paused) {
+      const P = this.player;
+      P.hp = Math.min(P.maxHp, P.hp + rdt * 8);
+      if (this.gateT !== Infinity) this.gateT -= rdt;
+      const last = this.waveIdx >= WAVES.length - 1;
+      if (last && this.gateT !== Infinity) this.gateT = Math.max(this.gateT, 1); // героя пророчества впускаем только рычагом
+      if (this.gateT <= 0) {
+        if (this.castle.room) { if (!this.gateWarned) { this.gateWarned = true; this.hud.say('Скелет-дворецкий', 'Сир, герои у ворот! Вернитесь в тронный зал.', 4); } }
+        else if (this.castle.since > 1.5 && !this.castle.fading) this.openGates();
+      }
+      const t = Math.max(0, Math.ceil(this.gateT));
+      this.waveLabel = this.gateT === Infinity || last ? 'Покой · ворота по рычагу' : `Покой · ворота через ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    }
+    this.castle.update(dt, rdt);
 
     // спавн волн
     if (this.state === 'wave') {

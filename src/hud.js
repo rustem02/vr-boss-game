@@ -103,6 +103,8 @@ export class Hud {
     };
     bar(20, p.hp / p.maxHp, '#d0306a', `HP ${Math.ceil(p.hp)}`);
     bar(62, p.mana / p.maxMana, '#8040ff', `Мана ${Math.floor(p.mana)}`);
+    const g = this.game;
+    if (g.state === 'home') { c.textAlign = 'right'; c.font = 'bold 22px sans-serif'; c.fillStyle = '#ffe080'; c.fillText(g.gateT === Infinity || g.waveIdx >= g.wavesTotal - 1 ? 'ворота: рычаг' : `ворота ${Math.floor(Math.max(0, Math.ceil(g.gateT)) / 60)}:${String(Math.max(0, Math.ceil(g.gateT)) % 60).padStart(2, '0')}`, W - 34, 46); c.textAlign = 'left'; }
     c.font = 'bold 28px sans-serif'; c.fillStyle = '#e8d0ff';
     const wn = h => { const d = p.weaponIn(h); return d ? d.name : 'пусто'; };
     c.font = 'bold 24px sans-serif';

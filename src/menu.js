@@ -13,7 +13,9 @@ function rr(c, x, y, w, h, r) {
 }
 
 const HOWTO = [
-  ['Цель', 'ты — финальный босс подземелья; сокруши волны авантюристов, а потом встреть Героя пророчества'],
+  ['Цель', 'ты — финальный босс и хозяин замка; отбивай волны героев, а потом встреть Героя пророчества'],
+  ['Замок', 'между волнами ворота закрыты: подойди к двери с табличкой — попадёшь в покои, казну, кузницу, кухню, подвал или зал трофеев'],
+  ['Ворота', 'рычаг «Открыть ворота» у трона (возьмись или толкни рукой) или таймер на табло; таймер — в настройках'],
   ['Оружие', 'руки пустые; хват у плеча, пояса или бедра достаёт оружие со спины, отпустил — оно рассыпается'],
   ['Удар', 'просто маши рукой с оружием: режет тела по линии удара, ломает предметы, стены и колонны'],
   ['Бросок оружия', 'резкий замах и отпусти хват в движении; своё оружие потом само вернётся'],
@@ -29,7 +31,7 @@ export class VrMenu {
   constructor(game) {
     this.game = game;
     this.open = false; this.tab = 'howto'; this.hover = null; this.buttons = [];
-    this.settings = { hints: true, turn: 30, vol: 100 };
+    this.settings = { hints: true, turn: 30, vol: 100, gate: 60 };
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('boss-settings') || '{}')); } catch (e) {}
     this.cv = document.createElement('canvas'); this.cv.width = W; this.cv.height = H;
     this.tex = new THREE.CanvasTexture(this.cv); this.tex.colorSpace = THREE.SRGBColorSpace;
@@ -112,6 +114,7 @@ export class VrMenu {
     else if (id === 'turn+') S.turn = Math.min(90, S.turn + 15);
     else if (id === 'vol-') S.vol = Math.max(0, S.vol - 10);
     else if (id === 'vol+') S.vol = Math.min(100, S.vol + 10);
+    else if (id === 'gate') { const o = [60, 120, 180, 0]; S.gate = o[(o.indexOf(S.gate) + 1) % o.length]; if (g.state === 'home') g.gateT = g.gateDelay(); }
     this.save(); this.apply();
     g.sfx.pop && g.sfx.pop();
     this.draw();
@@ -140,7 +143,7 @@ export class VrMenu {
     const tabs = [['howto', 'Как играть'], ['magic', 'Магия'], ['settings', 'Настройки']];
     tabs.forEach(([id, n], i) => this.btn(c, 'tab:' + id, 50 + i * 330, 120, 310, 72, n, { active: this.tab === id, head: true, size: 32 }));
     const top = 220;
-    if (this.tab === 'howto') this.drawRows(c, HOWTO, top, 300);
+    if (this.tab === 'howto') this.drawRows(c, HOWTO, top, 300, 56);
     else if (this.tab === 'magic') this.drawMagic(c, top);
     else this.drawSettings(c, top);
     this.btn(c, 'resume', 50, H - 120, 640, 80, 'Продолжить', { head: true, size: 36 });
@@ -199,5 +202,7 @@ export class VrMenu {
     this.btn(c, 'turn-', 760, y, 120, 76, '−', { size: 48 }); this.btn(c, 'turn+', 1140, y, 120, 76, '+', { size: 48 });
     y = row(3, 'Громкость', S.vol + '%');
     this.btn(c, 'vol-', 760, y, 120, 76, '−', { size: 48 }); this.btn(c, 'vol+', 1140, y, 120, 76, '+', { size: 48 });
+    y = row(4, 'Ворота открываются сами', null);
+    this.btn(c, 'gate', 760, y, 500, 76, S.gate ? (S.gate < 120 ? 'через 1 минуту' : `через ${S.gate / 60} минуты`) : 'только по рычагу', { active: !!S.gate, size: 30 });
   }
 }

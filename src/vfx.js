@@ -1,6 +1,7 @@
 // Спецэффекты магии: энергетические сферы, руны, вихрь заряда, слоистый луч, взрывы.
 // Всё на дешёвых шейдерах (без постобработки), чтобы держать 72-90 кадров на Quest.
 import * as THREE from 'three';
+import { roomRayLength } from './world.js';
 import { canvasTex, PURPLE } from './toon.js';
 
 export const TIME = { value: 0 };           // общее время для всех шейдеров
@@ -235,6 +236,8 @@ export class Beam {
 
 // Длина луча до пола/стены арены
 export function beamLength(a, dir, max = 22, arenaR = 17) {
+  const inRoom = roomRayLength(a, dir, max);
+  if (inRoom != null) return inRoom;
   let len = max;
   if (dir.y < -0.02) len = Math.min(len, a.y / -dir.y);
   // пересечение с цилиндром арены

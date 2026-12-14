@@ -2,7 +2,7 @@
 // Всё своё: части тела — группы-суставы персонажа; при разрезе сустав отделяется,
 // на обоих срезах появляются «культи», из них бьёт кровь, капли оставляют лужи на полу.
 import * as THREE from 'three';
-import { ARENA_R } from './world.js';
+import { ARENA_R, keepIn, ceilAt } from './world.js';
 import { toon, mergeColored, outlineFor, partMesh, vcToon, PURPLE } from './toon.js';
 
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
@@ -420,8 +420,11 @@ export class Gore {
         if (d.thrown && v.length() < 3) d.thrown = false;
       }
       // стены арены
-      const r = Math.hypot(p.x, p.z), maxR = d.wallR ?? ARENA_R - 0.25;
-      if (r > maxR) { const nx = p.x / r, nz = p.z / r, dn = v.x * nx + v.z * nz; p.x = nx * maxR; p.z = nz * maxR; if (dn > 0) { v.x -= nx * dn * 1.5; v.z -= nz * dn * 1.5; if (dn > 6) g.sfx.thud && g.sfx.thud(0.6); } }
+      const wn = keepIn(p, d.radius * 0.8 + 0.05, d.wallR ?? ARENA_R - 0.25);
+      if (wn) { const dn = v.x * wn.x + v.z * wn.z; if (dn > 0) { v.x -= wn.x * dn * 1.5; v.z -= wn.z * dn * 1.5; if (dn > 6) g.sfx.thud && g.sfx.thud(0.6); } }
+      // потолок комнаты
+      const cy = ceilAt(p.x, p.z) - d.radius;
+      if (p.y > cy) { p.y = cy; if (v.y > 0) v.y = -v.y * 0.3; }
       // попадания брошенным
       if (d.thrown) {
         const sp = v.length();

@@ -7,6 +7,51 @@ export const GATE_Z = -11;
 export const CEIL_Y = 12;
 export const START = new THREE.Vector3(0, 0, 4.5);
 
+// ===== Комнаты замка =====
+// Комнаты стоят далеко от арены (переход через двери с затемнением). Здесь — общие проверки
+// «где находится точка», чтобы обломки, брошенное оружие, руны и лучи упирались в стены комнаты.
+export const ROOMS = [];
+export function regionAt(x, z) {
+  for (const R of ROOMS) if (Math.abs(x - R.cx) < R.hx + 8 && Math.abs(z - R.cz) < R.hz + 8) return R;
+  return null;
+}
+// Удержать точку внутри арены (круг) или комнаты (коробка). Возвращает нормаль стены (наружу) или null.
+const _n = new THREE.Vector3();
+export function keepIn(p, margin = 0.25, arenaMax = ARENA_R - 0.25) {
+  const R = regionAt(p.x, p.z);
+  if (!R) {
+    const r = Math.hypot(p.x, p.z);
+    if (r <= arenaMax) return null;
+    p.x *= arenaMax / r; p.z *= arenaMax / r;
+    return _n.set(p.x / arenaMax, 0, p.z / arenaMax);
+  }
+  let hit = null;
+  const mx = R.hx - margin, mz = R.hz - margin, dx = p.x - R.cx, dz = p.z - R.cz;
+  if (dx > mx) { p.x = R.cx + mx; hit = _n.set(1, 0, 0); } else if (dx < -mx) { p.x = R.cx - mx; hit = _n.set(-1, 0, 0); }
+  if (dz > mz) { p.z = R.cz + mz; hit = _n.set(0, 0, 1); } else if (dz < -mz) { p.z = R.cz - mz; hit = _n.set(0, 0, -1); }
+  return hit;
+}
+// высота потолка в этой точке
+export function ceilAt(x, z) { const R = regionAt(x, z); return R ? R.h : 11.8; }
+// точка вылетела за стены/потолок (для снарядов и рун)
+export function outside(p, arenaR = 17.2, ceil = 11.6) {
+  const R = regionAt(p.x, p.z);
+  if (!R) return Math.hypot(p.x, p.z) > arenaR || p.y > ceil;
+  return Math.abs(p.x - R.cx) > R.hx - 0.05 || Math.abs(p.z - R.cz) > R.hz - 0.05 || p.y > R.h - 0.05;
+}
+// длина луча внутри комнаты (пол, стены, потолок) или null, если точка на арене
+export function roomRayLength(a, dir, max) {
+  const R = regionAt(a.x, a.z); if (!R) return null;
+  let t = max;
+  const lo = [R.cx - R.hx, 0, R.cz - R.hz], hi = [R.cx + R.hx, R.h, R.cz + R.hz], o = [a.x, a.y, a.z], d = [dir.x, dir.y, dir.z];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-6) continue;
+    const tt = ((d[i] > 0 ? hi[i] : lo[i]) - o[i]) / d[i];
+    if (tt > 0) t = Math.min(t, tt);
+  }
+  return Math.max(0.3, t);
+}
+
 function floorTex() {
   return canvasTex(1024, 1024, (c, w, h) => {
     c.fillStyle = '#4a4058'; c.fillRect(0, 0, w, h);

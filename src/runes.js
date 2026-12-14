@@ -2,6 +2,7 @@
 // Форма рисунка меняет заклинание: круг — пила, линия — режущая волна, зигзаг — цепная молния,
 // любой другой знак — взрывная руна. Края рисунка режут врагов и всё вокруг.
 import * as THREE from 'three';
+import { outside } from './world.js';
 import { explosion } from './vfx.js';
 import { aoe } from './magic.js';
 import { PURPLE } from './toon.js';
@@ -138,7 +139,7 @@ export function castRune(game, pts, dir, origin, mult = 1) {
         }
         m.material.uniforms.uT.value += dt; m.material.uniforms.uA.value = 1 - S.t / S.life * 0.6;
         for (let i = 0; i < 3; i++) P.spawn(a.clone().lerp(b, Math.random()), tmp.set(0, 0, 0), i ? PURPLE : 0xffffff, 0.08, 0.25, { star: !i });
-        if (Math.hypot(m.position.x, m.position.z) > 17.2) S.life = 0;
+        if (outside(m.position)) S.life = 0;
       },
       onEnd() { m.geometry.dispose(); m.material.dispose(); } });
   } else if (R.kind === 'circle') {
@@ -224,7 +225,7 @@ export function castRune(game, pts, dir, origin, mult = 1) {
         for (let k = 0; k < n && !boom; k++) {
           m.position.addScaledVector(S.vel, dt / n);
           for (const [p0, p1] of segs) segHit(S, p0.clone().add(m.position), p1.clone().add(m.position), 16 * mult, { vel: S.vel, force: 2, objDmg: k === n - 1 ? 3 : 0 });
-          boom = m.position.y < 0.25 || Math.hypot(m.position.x, m.position.z) > 17.2 || m.position.y > 11.6;
+          boom = m.position.y < 0.25 || outside(m.position);
           if (!boom) for (const e of game.targets()) if (!e.dead && e.center(tmp).distanceTo(m.position) < e.radius + size * 0.6) { boom = true; break; }
         }
         m.material.uniforms.uT.value += dt;

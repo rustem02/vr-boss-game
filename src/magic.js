@@ -1,5 +1,6 @@
 // Фиолетовая магия, приёмы оружия и способности Повелителя.
 import * as THREE from 'three';
+import { outside, keepIn } from './world.js';
 import { explosion, Beam, beamLength, runeCircle, chargeOrb, animateOrb, energyMat } from './vfx.js';
 const tailGeo = new THREE.ConeGeometry(1, 1, 10, 1, true); tailGeo.translate(0, -0.5, 0); tailGeo.rotateX(-Math.PI / 2);
 import { PURPLE, PURPLE_HOT, mesh, toon } from './toon.js';
@@ -74,6 +75,7 @@ export class PlayerShots {
       }
       if (!end && g.destruct) { const B = g.destruct.hitSphere(pos, s.radius); if (B) { g.destruct.projectile(B, s, pos); if (!s.pierce || s.explode) end = true; } }
       if (!end && pos.y < 0.05 && s.groundHit) end = true;
+      if (!end && s.t > 0.05 && outside(pos)) end = true;
       if (end) {
         if (s.explode) s.explode(s);
         g.scene.remove(s.mesh);
@@ -383,8 +385,7 @@ export function fingerTick(game, id, origin, dir, dt, st) {
       glow.scale.set(3, 3, 1); st.beam.add(glow); st.beam.frustumCulled = glow.frustumCulled = false;
       game.scene.add(st.beam);
     }
-    let len = 18;
-    if (dir.y < -0.02) len = Math.min(len, (origin.y - 0.02) / -dir.y);
+    let len = beamLength(origin, dir, 18);
     const end = origin.clone().addScaledVector(dir, len);
     const b = st.beam; b.visible = true; b.position.copy(origin); b.lookAt(end); b.scale.set(0.012, 0.012, len);
     b.material.opacity = 0.7 + Math.sin(st.t * 60) * 0.2;
@@ -424,6 +425,7 @@ export function castBig(game, kind, getAim, power = 1) {
   fx.text(game.bossHead.clone().addScaledVector(game.player.forwardFlat(), 2).setY(game.bossHead.y + 0.4), BIG[kind].name + '!', { color: '#ff90ff', size: 0.4, life: 1.3, font: 'bold 90px sans-serif' });
   if (kind === 'meteor') {
     const center = groundPoint(origin, tmp.set(dir.x, -0.35, dir.z).normalize(), 12);
+    keepIn(center, 1.2, 16);
     const n = Math.round(12 + 6 * power);
     fx.ring(center, PURPLE, 4, 1.2);
     for (let i = 0; i < n; i++) {
