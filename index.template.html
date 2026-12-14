@@ -47,7 +47,7 @@ body.in-vr #hud{display:none}
 .row{display:flex;gap:6px}
 .slot{background:rgba(20,8,36,.8);border:2px solid #4a2a70;border-radius:10px;padding:5px 8px;font-size:12px;display:flex;gap:6px;align-items:center;color:#cbb6e8}
 .slot b{color:#fff;font-size:13px}.slot.on{border-color:var(--p2);background:rgba(110,40,200,.75);color:#fff}
-.slot.sp i{font-style:normal;color:#9a80c0}.slot.sp.low{opacity:.5}
+.slot.sp i{font-style:normal;color:#9a80c0}.slot.onL{border-color:#60c8ff;background:rgba(30,90,170,.7);color:#fff}.slot.on.onL{background:linear-gradient(90deg,rgba(30,90,170,.8),rgba(110,40,200,.8))}.slot.sp.low{opacity:.5}
 .ab{position:relative;width:74px;height:54px;background:rgba(20,8,36,.85);border:2px solid #4a2a70;border-radius:10px;overflow:hidden;font-size:11px;text-align:center;padding-top:4px}
 .ab b{display:block;color:#fff;font-size:12px}.ab span{color:#cbb6e8;line-height:1.1;display:block;padding:0 2px}
 .ab em{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.65)}
@@ -85,25 +85,27 @@ body.in-vr #hud{display:none}
     <div>
       <div class="ctl"><h3>Мышь и клавиатура</h3><table>
         <tr><td>WASD, мышь</td><td>ходить и смотреть</td></tr>
-        <tr><td>ЛКМ</td><td>удар оружием</td></tr>
-        <tr><td>1–5</td><td>меч, секира, молот, кинжалы, копьё</td></tr>
-        <tr><td>ПКМ / колесо, Q</td><td>заклинание / выбрать другое</td></tr>
-        <tr><td>Пробел</td><td>приём оружия</td></tr>
-        <tr><td>Shift, F, R, E</td><td>рывок, рык, ярость, барьер (держать)</td></tr>
-        <tr><td>G (держать)</td><td>схватить / телекинез, отпустить — бросок</td></tr>
-        <tr><td>T, V, B</td><td>метнуть оружие, толчок, кровь вкл/выкл</td></tr>
+        <tr><td>1–5, X</td><td>достать меч, секиру, молот, кинжалы, копьё / убрать за спину</td></tr>
+        <tr><td>ЛКМ / ПКМ</td><td>удар оружием или заряд магии правой / левой рукой, отпустить — выстрел</td></tr>
+        <tr><td>ЛКМ + ПКМ</td><td>мощная магия двумя руками (смотри вверх, вниз или вперёд)</td></tr>
+        <tr><td>Q / колесо</td><td>заклинание правой / левой руки</td></tr>
+        <tr><td>C (держать)</td><td>магия пальца левой руки</td></tr>
+        <tr><td>G (держать)</td><td>схватить / телекинез (притягивает), отпустить — бросок</td></tr>
+        <tr><td>E (держать), V, Z</td><td>щит, толчок, хлопок</td></tr>
+        <tr><td>Пробел, T</td><td>приём оружия, метнуть оружие</td></tr>
+        <tr><td>Shift, F, R, B</td><td>рывок, рык, ярость, кровь вкл/выкл</td></tr>
       </table></div>
       <div class="ctl"><h3>VR (Meta Quest 3)</h3><table>
-        <tr><td>Правая рука</td><td>маши оружием по-настоящему, оно режет тела</td></tr>
-        <tr><td>Хват (любая рука)</td><td>схватить врага или предмет, отпустить в замахе — бросок</td></tr>
-        <tr><td>Левый хват издалека</td><td>телекинез: наведи руку на цель</td></tr>
-        <tr><td>A / B</td><td>следующее оружие / метнуть оружие</td></tr>
-        <tr><td>Правый курок</td><td>приём оружия</td></tr>
-        <tr><td>Левый курок</td><td>заклинание; X — сменить</td></tr>
-        <tr><td>Y</td><td>нажать — толчок, держать — барьер</td></tr>
+        <tr><td>Старт</td><td>руки пустые, оружие за плечами, над головой, на пояснице и бёдрах</td></tr>
+        <tr><td>Хват у оружия</td><td>достать; держи хват, отпусти — вернётся на место, отпусти в замахе — полетит</td></tr>
+        <tr><td>Курок (пустая рука)</td><td>заряд заклинания этой руки, отпусти — выстрел; A / X — сменить</td></tr>
+        <tr><td>Курок (с оружием)</td><td>приём оружия</td></tr>
+        <tr><td>Хват, палец вытянут</td><td>магия указательного пальца</td></tr>
+        <tr><td>Хват на врага</td><td>схватить или телекинез; рывок к себе — притянуть, от себя — отбросить</td></tr>
+        <tr><td>B / Y</td><td>нажать — толчок, держать — щит этой руки</td></tr>
+        <tr><td>Два заряда вместе</td><td>мощная магия: вверх, вниз или вперёд; хлопок — ударная волна</td></tr>
         <tr><td>Правый стик</td><td>← → поворот, ↑ рык, ↓ ярость, клик — рывок</td></tr>
-        <tr><td>Левый стик</td><td>ходьба</td></tr>
-        <tr><td>Клик левого стика</td><td>показать / скрыть подсказки</td></tr>
+        <tr><td>Левый стик</td><td>ходьба, клик — подсказки</td></tr>
       </table></div>
     </div>
   </div>

@@ -1,127 +1,309 @@
 // Повелитель подземелья — это игрок. Управление: VR-контроллеры или мышь/клавиатура.
+// Обе руки равноправны: каждая может достать оружие со спины, колдовать своим заклинанием,
+// стрелять магией пальца, хватать, держать телекинез и ставить щит.
 import * as THREE from 'three';
-import { WEAPONS, buildWeaponMesh, buildGauntlet, swingPose } from './weapons.js';
-import { SPELLS, castSpell, weaponSkill, aoe } from './magic.js';
+import { WEAPONS, buildWeaponMesh, swingPose } from './weapons.js';
+import { SPELLS, BIG, castSpell, castBig, fingerTick, fingerStop, weaponSkill, aoe, clapWave } from './magic.js';
 import { Trail } from './fx.js';
 import { ARENA_R } from './world.js';
 import { PURPLE, PURPLE_HOT } from './toon.js';
+import { Hand } from './hands.js';
 
-const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
+const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
+const UP = new THREE.Vector3(0, 1, 0);
+
+// Оружие на теле (координаты относительно головы, без наклона: +X вправо, −Z вперёд).
+// pos — где рукоять, dir — куда смотрит клинок.
+const SLOT_DEFS = [
+  { w: 0, pos: [0.2, -0.12, 0.16], dir: [-0.45, -1, 0.22] },   // меч — за правым плечом
+  { w: 1, pos: [-0.2, -0.12, 0.16], dir: [0.45, -1, 0.22] },   // секира — за левым плечом
+  { w: 4, pos: [0, 0.1, 0.2], dir: [0.18, -1, 0.14] },          // копьё — над затылком
+  { w: 2, pos: [0, -0.62, 0.22], dir: [0, -1, 0.18] },          // молот — на пояснице
+  { w: 3, pos: [0.27, -0.8, -0.02], dir: [0.05, -1, 0.15] },    // кинжал — правое бедро
+  { w: 3, pos: [-0.27, -0.8, -0.02], dir: [-0.05, -1, 0.15] },  // кинжал — левое бедро
+];
+const BACK_SCALE = 0.55;   // на спине оружие уменьшено, в руке вырастает до полного размера
+const REACH_SLOT = 0.27, REACH_CATCH = 0.45;
+const MERGE_DIST = 0.3, MERGE_COST = 55;
+
+function orbMesh(r, color = 0xf0d0ff) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), new THREE.MeshBasicMaterial({ color }));
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(r * 1.9, 14, 10), new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false }));
+  m.add(halo); m.userData.halo = halo;
+  return m;
+}
+function shieldMesh() {
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.42, 6), new THREE.MeshBasicMaterial({ color: 0x7030d0, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  const rim = new THREE.Mesh(new THREE.RingGeometry(0.38, 0.44, 6), new THREE.MeshBasicMaterial({ color: 0xd8a0ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  const inner = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.21, 6), new THREE.MeshBasicMaterial({ color: 0xb070ff, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  disc.rotation.z = rim.rotation.z = inner.rotation.z = Math.PI / 6;
+  g.add(disc, rim, inner); g.userData = { disc, rim, inner };
+  g.visible = false;
+  return g;
+}
 
 export class Player {
   constructor(game) {
     this.game = game;
-    const { camera, dolly, scene } = game;
+    const { camera, scene } = game;
     this.maxHp = 650; this.hp = this.maxHp;
     this.maxMana = 100; this.mana = this.maxMana;
-    this.weaponIdx = 0; this.spellIdx = 0;
-    this.cd = { dash: 0, roar: 0, rage: 0, skill: 0, cast: 0 };
-    this.cdMax = { dash: 2.5, roar: 9, rage: 22, skill: 3.5, cast: 0.35 };
-    this.rageT = 0; this.barrier = false; this.weaponHidden = 0; this.broken = false; this.disabled = false;
-    this.weaponOut = false; this.handBusyR = false; this.bloody = 0;
+    this.cd = { dash: 0, roar: 0, rage: 0, skill: 0, clap: 0, big: 0 };
+    this.cdMax = { dash: 2.5, roar: 9, rage: 22, skill: 3.5, clap: 1.5, big: 4 };
+    this.rageT = 0; this.broken = false; this.disabled = false; this.bloody = 0;
     this.yaw = 0; this.pitch = 0;
-    this.keys = new Set(); this.mouse = { l: false, r: false };
-    this.dash = null;
+    this.keys = new Set(); this.mouse = { l: false, r: false }; this.wheel = 0; this.qEdge = false;
+    this.dash = null; this.slamCd = 0; this.parryPts = [];
+    this.flying = [];
+    this.merge = null;
 
-    // Руки
-    this.holdR = new THREE.Group(); this.holdL = new THREE.Group();
-    this.holdR.add(buildGauntlet(false)); this.holdL.add(buildGauntlet(true));
-    this.weaponMeshes = WEAPONS.map(d => { const m = buildWeaponMesh(d); m.visible = false; this.holdR.add(m); return m; });
-    this.leftDagger = buildWeaponMesh(WEAPONS[3]); this.leftDagger.visible = false; this.holdL.add(this.leftDagger);
-    // магический огонь в левой руке
-    this.flame = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), new THREE.MeshBasicMaterial({ color: 0xd8a0ff }));
-    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 8), new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
-    this.flame.add(halo); this.flameHalo = halo;
-    this.flame.position.set(0, -0.02, -0.11); // над большим пальцем
-    this.holdL.add(this.flame);
+    // тело: точка крепления оружия, следует за головой с плавным поворотом
+    this.body = new THREE.Group(); scene.add(this.body); this.bodyYaw = 0;
+    this.slots = SLOT_DEFS.map((s, i) => {
+      const def = WEAPONS[s.w], mesh = buildWeaponMesh(def);
+      const z = new THREE.Vector3(...s.dir).normalize().negate();   // клинок вдоль −Z
+      const x = new THREE.Vector3(0, 0, 1).addScaledVector(z, -z.z).normalize(); // плоскость клинка прилегает к спине
+      const y = new THREE.Vector3().crossVectors(z, x);
+      const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+      const slot = { i, def, pos: new THREE.Vector3(...s.pos), quat, mesh, hand: null, fly: null, grow: 1, hover: 0 };
+      this.toBody(slot);
+      return slot;
+    });
 
-    // Режим мыши: руки — дети камеры
+    this.H = { R: this.newHand('R'), L: this.newHand('L') };
+    // режим мыши: руки — дети камеры
     this.deskR = new THREE.Group(); this.deskL = new THREE.Group();
     camera.add(this.deskR, this.deskL);
-    this.deskR.add(this.holdR); this.deskL.add(this.holdL);
+    this.deskR.add(this.H.R.hold); this.deskL.add(this.H.L.hold);
     this.swing = { t: -1, hand: 'R', id: 0 };
-    this.castAnim = 0;
-
-    this.trailR = new Trail(scene, WEAPONS[0].color); this.trailL = new Trail(scene, 0xe0b0ff);
-    this.prevR = []; this.prevL = []; this.speedR = []; this.speedL = [];
-    this.parryPts = [];
-    this.slamCd = 0;
-
-    // барьер
-    const bgeo = new THREE.IcosahedronGeometry(1.4, 1);
-    this.barrierMesh = new THREE.Group();
-    this.barrierMesh.add(new THREE.Mesh(bgeo, new THREE.MeshBasicMaterial({ color: 0xa050ff, wireframe: true, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })));
-    this.barrierMesh.add(new THREE.Mesh(bgeo, new THREE.MeshBasicMaterial({ color: 0x6020c0, transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
-    this.barrierMesh.visible = false;
-    scene.add(this.barrierMesh);
-    this.setWeapon(0);
+    this.mergeOrb = orbMesh(0.09); this.mergeOrb.visible = false; scene.add(this.mergeOrb);
   }
 
-  get def() { return WEAPONS[this.weaponIdx]; }
+  newHand(h) {
+    const left = h === 'L', g = this.game;
+    const hold = new THREE.Group();
+    const model = new Hand(left); hold.add(model.root);
+    const orb = orbMesh(0.035); orb.visible = false; hold.add(orb);
+    orb.position.set(left ? 0.075 : -0.075, -0.04, -0.03); // перед ладонью
+    const shield = shieldMesh(); g.scene.add(shield);
+    const trail = new Trail(g.scene, 0xe0b0ff);
+    return {
+      h, left, hold, model, orb, shield, trail, slot: null, hidden: 0, prev: [], spellIdx: left ? 1 : 0,
+      charge: null, finger: null, fingerSt: {}, shieldOn: false, shieldPrev: null, shieldVel: new THREE.Vector3(), bashCd: new Map(),
+      guardT: -1, last: {}, vel: new THREE.Vector3(), prevPos: null, hoverSlot: null, raw: { trig: 0, grip: 0, touch: false, thumb: false },
+    };
+  }
+
   get dmgMult() { return this.rageT > 0 ? 1.8 : 1; }
   get vr() { return this.game.vr; }
+  get holdR() { return this.H.R.hold; }
+  get holdL() { return this.H.L.hold; }
+  spell(h) { return SPELLS[this.H[h].spellIdx]; }
+  weaponIn(h) { const s = this.H[h].slot; return s ? s.def : null; }
 
-  setWeapon(i) {
-    if (this.broken) return;
-    this.weaponIdx = (i + WEAPONS.length) % WEAPONS.length;
-    this.weaponMeshes.forEach((m, k) => m.visible = k === this.weaponIdx);
-    this.leftDagger.visible = !!this.def.dual;
-    this.flame.visible = !this.def.dual;
-    this.trailR.setColor(this.def.color);
-    this.prevR = []; this.prevL = [];
-    this.game.hud && this.game.hud.toast(this.def.name);
-    this.game.sfx.swing(false);
+  // ===== оружие на теле =====
+  toBody(slot) {
+    slot.hand = null; slot.fly = null;
+    this.body.add(slot.mesh);
+    slot.mesh.position.copy(slot.pos); slot.mesh.quaternion.copy(slot.quat); slot.mesh.scale.setScalar(BACK_SCALE);
+    slot.mesh.visible = !this.broken;
   }
-  nextSpell(d = 1) { this.spellIdx = (this.spellIdx + d + SPELLS.length) % SPELLS.length; this.game.hud && this.game.hud.toast(SPELLS[this.spellIdx].name); }
+  slotWorld(slot, v = new THREE.Vector3()) { return this.body.localToWorld(v.copy(slot.pos)); }
+  draw(h, slot) {
+    const H = this.H[h];
+    if (H.slot || slot.hand || this.broken) return;
+    if (slot.fly) this.flying = this.flying.filter(f => f !== slot.fly);
+    slot.fly = null; slot.hand = h; H.slot = slot;
+    H.hold.add(slot.mesh); slot.mesh.position.set(0, 0, 0); slot.mesh.quaternion.identity();
+    slot.grow = slot.mesh.scale.x;
+    slot.mesh.visible = true;
+    H.prev = []; H.hidden = 0;
+    H.trail.setColor(slot.def.color);
+    this.game.fx.particles.burst(H.hold.getWorldPosition(tmp), 14, PURPLE_HOT, 2, 0.1, 0.35, { star: true });
+    this.game.sfx.swing(false); this.game.haptic(h, 0.8, 60);
+    this.game.hud && this.game.hud.toast(slot.def.name);
+  }
+  // вернуть оружие на спину (летит назад), throwVel — бросок
+  letGo(h, throwVel) {
+    const H = this.H[h], slot = H.slot; if (!slot) return;
+    H.slot = null; slot.hand = null;
+    const m = slot.mesh;
+    m.updateWorldMatrix(true, false);
+    m.getWorldPosition(tmp); m.getWorldQuaternion(tmpQ);
+    this.game.scene.add(m); m.position.copy(tmp); m.quaternion.copy(tmpQ); m.scale.setScalar(1);
+    const f = { slot, mesh: m, def: slot.def, vel: throwVel ? throwVel.clone() : new THREE.Vector3(), t: 0, back: !throwVel, hits: new Set(), spin: slot.def.reach ? 0 : (slot.def.heavy ? 14 : 20), thrower: h };
+    slot.fly = f; this.flying.push(f);
+    if (throwVel) {
+      this.game.sfx.whoosh(); this.game.haptic(h, 0.6, 50);
+      this.game.fx.text(this.game.bossHead.clone().addScaledVector(this.forwardFlat(), 1.6), 'Бросок оружия!', { color: '#e0b0ff', size: 0.18, life: 0.5 });
+    }
+  }
+  hideWeapon(h, t) { this.H[h].hidden = t; }
+  handPos(h = 'R', v = new THREE.Vector3()) { return this.H[h].hold.getWorldPosition(v); }
+
+  resetLoadout() {
+    for (const h of ['R', 'L']) { const H = this.H[h]; H.slot = null; this.stopCharge(h); this.stopFinger(h); H.shieldOn = false; H.shield.visible = false; }
+    for (const f of this.flying) this.game.scene.remove(f.mesh);
+    this.flying.length = 0; this.merge = null; this.mergeOrb.visible = false;
+    this.broken = false;
+    for (const s of this.slots) this.toBody(s);
+  }
+  breakWeapon() {
+    if (this.broken) return;
+    this.broken = true;
+    let any = false;
+    for (const s of this.slots) {
+      if (s.hand || s.fly) {
+        any = true;
+        const p = s.mesh.getWorldPosition(new THREE.Vector3());
+        for (let i = 0; i < 6; i++) this.game.fx.particles.burst(p, 10, i % 2 ? 0xc8c0e0 : PURPLE, 5, 0.25, 1.0, { grav: 6 });
+      }
+      if (s.hand) this.H[s.hand].slot = null;
+      if (s.fly) this.game.scene.remove(s.mesh);
+      this.toBody(s); s.mesh.visible = false;
+    }
+    this.flying.length = 0;
+    this.game.sfx.shatter();
+    this.game.fx.text(this.game.bossHead.clone().addScaledVector(this.forwardFlat(), 2.2), any ? 'Оружие разбито!' : 'Твоё оружие рассыпалось в прах!', { color: '#ffe080', size: 0.25, life: 1.5 });
+  }
 
   // ===== VR: переносим руки на контроллеры =====
   attachHand(h, grip) {
-    const hold = h === 'R' ? this.holdR : this.holdL;
-    grip.add(hold);
-    hold.position.set(0, 0, 0); hold.quaternion.identity();
-    if (h === 'R') this.prevR = []; else this.prevL = [];
+    const H = this.H[h];
+    grip.add(H.hold);
+    H.hold.position.set(0, 0, 0); H.hold.quaternion.identity();
+    H.prev = [];
   }
   attachDesktop() {
-    this.deskR.add(this.holdR); this.deskL.add(this.holdL);
+    this.deskR.add(this.H.R.hold); this.deskL.add(this.H.L.hold);
+    this.H.R.hold.position.set(0, 0, 0); this.H.L.hold.position.set(0, 0, 0);
+    this.H.R.hold.quaternion.identity(); this.H.L.hold.quaternion.identity();
     this.deskR.visible = this.deskL.visible = true;
   }
 
-  handPos(v = new THREE.Vector3()) { return this.holdR.getWorldPosition(v); }
-
-  aim(left) {
+  // h: 'L' | 'R' (или true = левая)
+  aim(h) {
+    if (h === true) h = 'L'; else if (h === false || h == null) h = 'R';
     const origin = new THREE.Vector3(), dir = new THREE.Vector3();
-    const src = this.vr ? (left ? this.game.xr.rayL : this.game.xr.rayR) : null;
+    const src = this.vr ? (h === 'L' ? this.game.xr.rayL : this.game.xr.rayR) : null;
     if (src) {
       src.getWorldPosition(origin);
       dir.set(0, 0, -1).applyQuaternion(src.getWorldQuaternion(tmpQ));
     } else {
       this.game.camera.getWorldPosition(origin);
       this.game.camera.getWorldDirection(dir);
-      const hand = (left ? this.holdL : this.holdR).getWorldPosition(new THREE.Vector3());
-      origin.lerp(hand, 0.5);
+      origin.lerp(this.H[h].hold.getWorldPosition(tmp), 0.5);
     }
     return { origin, dir };
   }
+  palm(h, v = new THREE.Vector3()) { return this.H[h].orb.getWorldPosition(v); }
 
-  // ===== Действия =====
-  tryCast() {
-    if (this.disabled || this.cd.cast > 0) return;
-    const sp = SPELLS[this.spellIdx];
-    if (this.mana < sp.cost) { this.game.hud.toast('Мало маны'); return; }
-    if (this.game.hero && this.game.hero.phase >= 2) { this.game.fx.text(this.game.bossHead.clone().addScaledVector(this.forwardFlat(), 2), 'Магия не действует!', { color: '#ffe080', size: 0.18, life: 1 }); this.mana -= sp.cost * 0.5; this.cd.cast = 0.6; return; }
-    this.mana -= sp.cost; this.cd.cast = this.cdMax.cast;
-    const { origin, dir } = this.aim(true);
-    castSpell(this.game, sp.id, origin, dir);
-    this.castAnim = 1;
-    this.game.haptic('L', 0.6, 80);
+  // ===== способности =====
+  magicBlocked(cost) {
+    const g = this.game;
+    if (g.hero && g.hero.phase >= 2) {
+      g.fx.text(g.bossHead.clone().addScaledVector(this.forwardFlat(), 2), 'Магия не действует!', { color: '#ffe080', size: 0.18, life: 1 });
+      this.mana = Math.max(0, this.mana - cost * 0.5);
+      return true;
+    }
+    return false;
   }
-  trySkill() {
-    if (this.disabled || this.cd.skill > 0 || this.weaponHidden > 0 || this.broken) return;
+  startCharge(h) {
+    const H = this.H[h];
+    if (this.disabled || H.charge || H.slot || this.game.powers.holding(h)) return;
+    const sp = this.spell(h);
+    if (this.mana < sp.cost * 0.4) { this.game.hud.toast('Мало маны'); return; }
+    H.charge = { t: 0, sp };
+    H.orb.visible = true;
+    this.game.sfx.pop && this.game.sfx.pop();
+  }
+  stopCharge(h) { const H = this.H[h]; H.charge = null; H.orb.visible = false; }
+  fireCharge(h) {
+    const H = this.H[h], C = H.charge; if (!C) return;
+    this.stopCharge(h);
+    const k = Math.min(1, C.t / C.sp.charge);
+    if (C.t < 0.08 && !this.vr) { /* щелчок мышью — быстрый слабый выстрел */ }
+    const cost = C.sp.cost * (0.4 + 0.6 * k);
+    if (this.mana < cost) { this.game.hud.toast('Мало маны'); return; }
+    if (this.magicBlocked(cost)) return;
+    this.mana -= cost;
+    const { origin, dir } = this.aim(h);
+    // бросок ладонью: направление чуть смешивается со скоростью руки
+    if (this.vr && H.vel.length() > 2.5) dir.addScaledVector(tmp.copy(H.vel).normalize(), 0.35).normalize();
+    const from = this.palm(h);
+    castSpell(this.game, C.sp.id, from, dir, 0.6 + 0.9 * k);
+    if (k >= 1) this.game.fx.text(from.clone().addScaledVector(dir, 0.8), 'Полный заряд!', { color: '#ffb0ff', size: 0.14, life: 0.5 });
+    this.game.haptic(h, 0.4 + 0.6 * k, 80 + 80 * k);
+  }
+  nextSpell(h, d = 1) {
+    const H = this.H[h];
+    H.spellIdx = (H.spellIdx + d + SPELLS.length) % SPELLS.length;
+    if (H.charge) H.charge.sp = this.spell(h);
+    this.game.hud && this.game.hud.toast((h === 'L' ? 'Левая: ' : 'Правая: ') + this.spell(h).name);
+  }
+  // мощная магия двумя руками
+  fireMerge() {
+    const M = this.merge; if (!M) return;
+    this.merge = null; this.mergeOrb.visible = false;
+    this.stopCharge('R'); this.stopCharge('L');
+    const k = Math.min(1, M.t / 1.4);
+    if (k < 0.35) { this.game.hud.toast('Слабый заряд рассеялся'); return; }
+    const cost = MERGE_COST * (0.5 + 0.5 * k);
+    if (this.mana < cost) { this.game.hud.toast('Мало маны для мощной магии'); return; }
+    if (this.cd.big > 0) return;
+    if (this.magicBlocked(cost)) return;
+    this.mana -= cost; this.cd.big = this.cdMax.big;
+    const kind = this.bigKind();
+    const getAim = () => {
+      const a = this.aim('R'), b = this.aim('L');
+      return { origin: this.palm('R').lerp(this.palm('L'), 0.5), dir: a.dir.add(b.dir).normalize() };
+    };
+    castBig(this.game, kind, getAim, 0.7 + 0.5 * k);
+    this.game.haptic('L', 1, 250); this.game.haptic('R', 1, 250);
+  }
+  bigKind() {
+    let y;
+    if (this.vr) {
+      const v = tmp.copy(this.H.R.vel).add(this.H.L.vel).multiplyScalar(0.5);
+      if (v.y > 2.2) return 'meteor';
+      if (v.y < -2.2) return 'nova';
+      y = this.aim('R').dir.add(this.aim('L').dir).normalize().y;
+    } else y = this.game.camera.getWorldDirection(tmp).y;
+    return y > 0.5 ? 'meteor' : y < -0.5 ? 'nova' : 'beam';
+  }
+  tryClap() {
+    if (this.disabled || this.cd.clap > 0) return;
+    if (this.mana < 20) { this.game.hud.toast('Мало маны'); return; }
+    this.mana -= 20; this.cd.clap = this.cdMax.clap;
+    const origin = this.vr ? this.palm('R').lerp(this.palm('L'), 0.5) : this.game.bossCenter.clone();
+    clapWave(this.game, origin, this.forwardFlat());
+    this.game.haptic('L', 1, 120); this.game.haptic('R', 1, 120);
+  }
+  // магия пальца
+  startFinger(h) {
+    const H = this.H[h];
+    if (this.disabled || H.slot) return;
+    if (this.game.hero && this.game.hero.phase >= 2) { this.magicBlocked(0); return; }
+    H.finger = this.spell(h).finger; H.fingerSt = H.fingerSt || {};
+    H.fingerSt.t = 0; H.fingerSt.cd = 0;
+  }
+  stopFinger(h) { const H = this.H[h]; if (!H.finger) return; H.finger = null; fingerStop(H.fingerSt); }
+  fingerTip(h, v = new THREE.Vector3()) {
+    const H = this.H[h];
+    if (!this.vr) return H.hold.localToWorld(v.set(H.left ? 0.04 : -0.04, -0.02, -0.15));
+    const F = H.model.fingers[0], b = F.bones[2];
+    return b.localToWorld(v.set(0, -F.L[2], 0));
+  }
+
+  trySkill(h) {
+    const H = this.H[h];
+    if (this.disabled || this.cd.skill > 0 || H.hidden > 0 || !H.slot) return;
     this.cd.skill = this.cdMax.skill;
-    const { origin, dir } = this.aim(false);
-    weaponSkill(this.game, this.def, this.handPos(), dir, this);
-    if (!this.vr && this.swing.t < 0) this.startSwing();
-    this.game.haptic('R', 0.8, 100);
+    const { dir } = this.aim(h);
+    weaponSkill(this.game, H.slot.def, this.handPos(h), dir, this, h);
+    if (!this.vr && this.swing.t < 0) this.startSwing(h);
+    this.game.haptic(h, 0.8, 100);
   }
   tryDash(moveDir) {
     if (this.disabled || this.cd.dash > 0) return;
@@ -140,7 +322,7 @@ export class Player {
     aoe(g, c, 6, 12 * this.dmgMult, 6, { src: 'roar', stun: 2.2, lift: 2.5 });
     if (g.hero && g.hero.phase === 1 && g.hero.state !== 'intro') { g.hero.vel.addScaledVector(tmp.subVectors(g.hero.root.position, c).setY(0).normalize(), 5); }
     g.sfx.roar(); g.shake(0.4);
-    this.game.haptic('L', 1, 300); this.game.haptic('R', 1, 300);
+    g.haptic('L', 1, 300); g.haptic('R', 1, 300);
   }
   tryRage() {
     if (this.disabled || this.cd.rage > 0) return;
@@ -149,11 +331,14 @@ export class Player {
     this.game.hud.toast('ЯРОСТЬ ПОВЕЛИТЕЛЯ: урон ×1.8');
     this.game.sfx.roar();
   }
-  startSwing() {
-    if (this.swing.t >= 0 || this.weaponHidden > 0 || this.broken || this.disabled) return;
-    this.swing.t = 0; this.swing.id++;
-    if (this.def.dual) this.swing.hand = this.swing.hand === 'R' ? 'L' : 'R'; else this.swing.hand = 'R';
-    this.game.sfx.swing(this.def.heavy);
+  startSwing(h) {
+    const H = this.H[h || 'R'];
+    if (this.swing.t >= 0 || this.disabled) return;
+    let hand = h || 'R';
+    if (!h && this.H.L.slot && this.H.R.slot) hand = this.swing.hand === 'R' ? 'L' : 'R';
+    const S = this.H[hand]; if (!S.slot || S.hidden > 0) return;
+    this.swing.t = 0; this.swing.id++; this.swing.hand = hand;
+    this.game.sfx.swing(S.slot.def.heavy);
   }
   forwardFlat() {
     this.game.camera.getWorldDirection(tmp);
@@ -161,15 +346,79 @@ export class Player {
     return tmp.lengthSq() > 1e-4 ? tmp.normalize().clone() : new THREE.Vector3(0, 0, -1);
   }
 
-  breakWeapon() {
-    if (this.broken) return;
-    this.broken = true;
-    const m = this.weaponMeshes[this.weaponIdx];
-    const p = m.getWorldPosition(new THREE.Vector3());
-    for (let i = 0; i < 6; i++) this.game.fx.particles.burst(p.clone().add(tmp.set(0, 0, 0)), 10, i % 2 ? 0xc8c0e0 : PURPLE, 5, 0.25, 1.0, { grav: 6 });
-    m.visible = false; this.leftDagger.visible = false;
-    this.game.sfx.shatter();
-    this.game.fx.text(this.game.bossHead.clone().addScaledVector(this.forwardFlat(), 2.2), 'Оружие разбито!', { color: '#ffe080', size: 0.25, life: 1.5 });
+  // ===== щит (барьер) =====
+  // пересекает ли отрезок p0→p1 один из щитов
+  shieldHit(p0, p1) {
+    for (const h of ['R', 'L']) {
+      const H = this.H[h]; if (!H.shieldOn) continue;
+      const S = H.shield, n = tmp3.set(0, 0, 1).applyQuaternion(S.quaternion), c = S.position;
+      const d0 = tmp.subVectors(p0, c).dot(n), d1 = tmp2.subVectors(p1, c).dot(n);
+      let hit = false;
+      if (d0 * d1 <= 0 && d0 !== d1) { const t = d0 / (d0 - d1); const x = tmp.copy(p0).lerp(p1, t); hit = x.distanceTo(c) < 0.5; }
+      else hit = p1.distanceTo(c) < 0.42 && Math.abs(d1) < 0.2;
+      if (hit) {
+        this.mana = Math.max(0, this.mana - 3);
+        this.game.haptic(h, 0.8, 60);
+        S.userData.flash = 1;
+        return true;
+      }
+    }
+    return false;
+  }
+  // удар в ближнем бою: блокирует, если атакующий перед щитом
+  shieldBlock(src, kind, amount) {
+    const on = this.H.R.shieldOn || this.H.L.shieldOn;
+    if (!on) return false;
+    const g = this.game;
+    if (kind === 'hero') { g.fx.text(g.bossHead.clone().addScaledVector(this.forwardFlat(), 1.4), 'Свет Героя пробивает щит!', { color: '#ffe080', size: 0.18, life: 0.9 }); return false; }
+    if (kind) return false; // снаряды щит ловит в полёте
+    const at = src && src.root ? src.root.position : null; if (!at) return false;
+    for (const h of ['R', 'L']) {
+      const H = this.H[h]; if (!H.shieldOn) continue;
+      const n = tmp3.set(0, 0, 1).applyQuaternion(H.shield.quaternion).setY(0).normalize();
+      const to = tmp.subVectors(at, g.bossCenter).setY(0).normalize();
+      if (to.dot(n) < 0.1) continue;
+      this.mana = Math.max(0, this.mana - amount * 0.3);
+      H.shield.userData.flash = 1;
+      g.fx.impact(H.shield.position, 'purple', 0.8); g.sfx.clang(); g.haptic(h, 1, 90);
+      g.fx.text(H.shield.position.clone().add(tmp.set(0, 0.3, 0)), 'Блок!', { color: '#e0b0ff', size: 0.2, life: 0.6 });
+      if (src && !src.dead && src.vel) { src.stun = Math.max(src.stun || 0, 1.2); src.vel.addScaledVector(to, 4).add(tmp2.set(0, 1.5, 0)); }
+      return true;
+    }
+    return false;
+  }
+  updateShield(h, want, dt) {
+    const H = this.H[h], g = this.game, S = H.shield;
+    H.shieldOn = want && !this.disabled && this.mana > 1;
+    S.visible = H.shieldOn;
+    if (!H.shieldOn) { H.shieldPrev = null; return; }
+    this.mana -= 6 * dt;
+    const { origin, dir } = this.aim(h);
+    let c;
+    if (this.vr) c = this.palm(h).addScaledVector(dir, 0.28);
+    else { c = origin.clone().addScaledVector(dir, 0.75).add(tmp.set(0, -0.15, 0)); }
+    S.position.copy(c);
+    S.quaternion.setFromUnitVectors(tmp.set(0, 0, 1), dir);
+    const u = S.userData; u.flash = Math.max(0, (u.flash || 0) - dt * 4);
+    u.rim.material.opacity = 0.7 + Math.sin(g.time * 8) * 0.15 + u.flash * 0.3;
+    u.disc.material.opacity = 0.22 + u.flash * 0.4;
+    u.inner.rotation.z += dt * 2;
+    S.scale.setScalar(1 + u.flash * 0.15);
+    // удар щитом
+    if (H.shieldPrev && dt > 0) H.shieldVel.subVectors(c, H.shieldPrev).divideScalar(dt);
+    H.shieldPrev = (H.shieldPrev || new THREE.Vector3()).copy(c);
+    for (const [e, t] of H.bashCd) { if (t - dt <= 0) H.bashCd.delete(e); else H.bashCd.set(e, t - dt); }
+    if (this.vr && H.shieldVel.length() > 3) {
+      for (const e of g.targets()) {
+        if (e.dead || H.bashCd.has(e)) continue;
+        if (e.center(tmp).distanceTo(c) < e.radius + 0.55) {
+          H.bashCd.set(e, 0.6);
+          g.hitEnemy(e, 12 * this.dmgMult, H.shieldVel.clone(), 7, { src: 'bash', stun: 1.5, quiet: true });
+          g.fx.text(c.clone().add(tmp.set(0, 0.3, 0)), 'Удар щитом!', { color: '#e0b0ff', size: 0.18, life: 0.6 });
+          g.sfx.clang(); g.haptic(h, 1, 80);
+        }
+      }
+    }
   }
 
   // ===== Ввод: мышь/клавиатура =====
@@ -179,23 +428,24 @@ export class Player {
       this.keys.add(e.code);
       if (!this.game.running) return;
       const k = e.code;
-      if (k >= 'Digit1' && k <= 'Digit5') this.setWeapon(+k.slice(5) - 1);
-      if (k === 'KeyQ') this.nextSpell(1);
+      if (k >= 'Digit1' && k <= 'Digit5') this.deskWeapon(+k.slice(5) - 1);
+      if (k === 'KeyX') this.deskWeapon(-1);
+      if (k === 'KeyQ') this.nextSpell('R', 1);
       if (k === 'KeyF') this.tryRoar();
       if (k === 'KeyR') this.tryRage();
-      if (k === 'Space') { this.trySkill(); e.preventDefault(); }
+      if (k === 'KeyZ') this.tryClap();
+      if (k === 'Space') { this.trySkill(this.H.R.slot ? 'R' : 'L'); e.preventDefault(); }
       if (k === 'ShiftLeft' || k === 'ShiftRight') this.tryDash(this.moveInput());
-      if (k === 'KeyG') this.game.powers.grab('L');
-      if (k === 'KeyT') this.game.powers.throwWeapon();
-      if (k === 'KeyV') this.game.powers.push();
+      if (k === 'KeyT') { const h = this.H.R.slot ? 'R' : this.H.L.slot ? 'L' : null; if (h) { const { dir } = this.aim(h); this.letGo(h, dir.multiplyScalar(18).add(tmp.set(0, 1.2, 0))); } }
+      if (k === 'KeyV') this.game.powers.push('L');
       if (k === 'KeyB') this.game.gore.toggle();
     });
-    addEventListener('keyup', e => { this.keys.delete(e.code); if (e.code === 'KeyG') this.game.powers.release('L'); });
+    addEventListener('keyup', e => { this.keys.delete(e.code); });
     dom.addEventListener('mousedown', e => {
       if (!this.game.running) return;
       if (document.pointerLockElement !== dom) { try { const r = dom.requestPointerLock(); r && r.catch && r.catch(() => {}); } catch (err) {} }
-      if (e.button === 0) { this.mouse.l = true; this.startSwing(); }
-      if (e.button === 2) { this.mouse.r = true; this.tryCast(); }
+      if (e.button === 0) { this.mouse.l = true; if (this.H.R.slot) this.startSwing(); }
+      if (e.button === 2) { this.mouse.r = true; if (this.H.L.slot && !this.H.R.slot) this.startSwing('L'); }
     });
     addEventListener('mouseup', e => { if (e.button === 0) this.mouse.l = false; if (e.button === 2) this.mouse.r = false; });
     dom.addEventListener('contextmenu', e => e.preventDefault());
@@ -206,7 +456,21 @@ export class Player {
       this.yaw -= e.movementX * 0.0025; this.pitch -= e.movementY * 0.0025;
       this.pitch = Math.max(-1.2, Math.min(1.0, this.pitch));
     });
-    dom.addEventListener('wheel', e => { if (this.game.running) this.nextSpell(e.deltaY > 0 ? 1 : -1); }, { passive: true });
+    dom.addEventListener('wheel', e => { if (this.game.running) this.nextSpell('L', e.deltaY > 0 ? 1 : -1); }, { passive: true });
+  }
+  // 1–5: взять оружие в правую руку (кинжалы — в обе), повтор или X — убрать за спину
+  deskWeapon(i) {
+    if (this.broken) return;
+    const same = i >= 0 && this.H.R.slot && this.H.R.slot.def === WEAPONS[i];
+    for (const h of ['R', 'L']) if (this.H[h].slot) this.letGo(h, null);
+    for (const f of this.flying) if (f.back) { this.game.scene.remove(f.mesh); this.toBody(f.slot); }
+    this.flying = this.flying.filter(f => !f.back);
+    if (i < 0 || same) return;
+    const free = this.slots.filter(s => s.def === WEAPONS[i] && !s.hand && !s.fly);
+    if (!free.length) { this.game.hud.toast('Оружие ещё в полёте'); return; }
+    this.draw('R', free[0]);
+    if (WEAPONS[i].dual && free[1]) this.draw('L', free[1]);
+    this.stopCharge('R'); if (WEAPONS[i].dual) this.stopCharge('L');
   }
   moveInput() {
     const f = this.forwardFlat(), r = tmp2.set(-f.z, 0, f.x);
@@ -215,39 +479,37 @@ export class Player {
     if (this.keys.has('KeyD')) v.add(r); if (this.keys.has('KeyA')) v.sub(r);
     return v;
   }
+  desktopInput() {
+    const K = this.keys, wheel = this.wheel; this.wheel = 0;
+    return {
+      R: { trig: this.mouse.l && !this.H.R.slot, grip: false, touch: true, cycle: false, guard: false, raw: { trig: this.mouse.l ? 1 : 0, grip: 0 } },
+      L: { trig: this.mouse.r && !this.H.L.slot, grip: K.has('KeyG') || K.has('KeyC'), touch: !K.has('KeyC'), finger: K.has('KeyC'), cycle: false, guard: K.has('KeyE'), raw: { trig: this.mouse.r ? 1 : 0, grip: K.has('KeyG') ? 1 : 0 } },
+    };
+  }
 
   // ===== Кадр =====
   update(dt, xrInput) {
     const g = this.game;
     for (const k in this.cd) this.cd[k] = Math.max(0, this.cd[k] - dt);
     this.rageT = Math.max(0, this.rageT - dt);
-    this.weaponHidden = Math.max(0, this.weaponHidden - dt);
     this.slamCd -= dt;
     this.mana = Math.min(this.maxMana, this.mana + dt * (this.rageT > 0 ? 11 : 6));
-    this.castAnim = Math.max(0, this.castAnim - dt * 4);
-    const curW = this.weaponMeshes[this.weaponIdx];
-    curW.visible = this.weaponHidden <= 0 && !this.broken && !this.weaponOut && !this.handBusyR;
-    // кровь на клинке постепенно стекает
     this.bloody = Math.max(0, this.bloody - dt * 0.12);
-    const bk = g.gore && g.gore.enabled ? this.bloody : 0;
-    for (const m of [curW, this.leftDagger]) if (m.material && m.material.color) m.material.color.setRGB(1, 1 - bk * 0.55, 1 - bk * 0.55);
-    if (this.def.dual) this.leftDagger.visible = !this.broken && !(g.powers && g.powers.holding('L'));
 
-    let move = new THREE.Vector3();
-    let barrierHeld = false;
+    let move = new THREE.Vector3(), input;
     if (!this.vr) {
       g.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
       if (this.keys.has('ArrowLeft')) this.yaw += dt * 2; if (this.keys.has('ArrowRight')) this.yaw -= dt * 2;
       if (this.keys.has('ArrowUp')) this.pitch = Math.min(1, this.pitch + dt * 1.5); if (this.keys.has('ArrowDown')) this.pitch = Math.max(-1.2, this.pitch - dt * 1.5);
       move = this.moveInput();
-      barrierHeld = this.keys.has('KeyE');
-      if (this.mouse.l && this.swing.t < 0) this.startSwing();
+      input = this.desktopInput();
+      if (this.mouse.l && this.H.R.slot && this.swing.t < 0) this.startSwing();
       this.updateDesktopHands(dt);
     } else if (xrInput) {
       move = xrInput.move;
-      barrierHeld = xrInput.barrier;
+      input = xrInput.hands;
     }
-    if (this.disabled) { move.set(0, 0, 0); barrierHeld = false; }
+    if (this.disabled) move.set(0, 0, 0);
 
     // движение
     if (move.lengthSq() > 0.001) {
@@ -264,38 +526,223 @@ export class Player {
       }
       if (this.dash.t > 0.18) this.dash = null;
     }
-    // ограничение ареной (по позиции головы)
     g.camera.getWorldPosition(tmp);
     const r = Math.hypot(tmp.x, tmp.z), maxR = ARENA_R - 0.6;
     if (r > maxR) { const k = (r - maxR) / r; g.dolly.position.x -= tmp.x * k; g.dolly.position.z -= tmp.z * k; }
-
-    // барьер
-    this.barrier = barrierHeld && this.mana > 1;
-    if (this.barrier) this.mana -= dt * 12;
-    this.barrierMesh.visible = this.barrier;
-    if (this.barrier) { this.barrierMesh.position.copy(g.bossCenter); this.barrierMesh.rotation.y += dt; this.barrierMesh.scale.setScalar(1 + Math.sin(g.time * 10) * 0.02); }
-
-    // пламя в руке
-    const fs = 1 + Math.sin(g.time * 12) * 0.15 + this.castAnim * 0.8;
-    this.flame.scale.setScalar(fs * (this.vr ? 1 : 0.6));
-    if (Math.random() < 0.5) g.fx.particles.spawn(this.flame.getWorldPosition(tmp), tmp2.set(0, 0.6, 0), this.mana >= SPELLS[this.spellIdx].cost ? PURPLE : 0x503070, 0.1, 0.4);
-    if (this.rageT > 0) for (const h of [this.holdR, this.holdL]) g.fx.particles.spawn(h.getWorldPosition(tmp), tmp2.set((Math.random() - .5), 1.5, (Math.random() - .5)), Math.random() < .5 ? PURPLE : 0xff60c0, 0.25, 0.5);
-
     g.dolly.updateMatrixWorld(true);
+
+    this.updateBody(dt);
+    const was = { R: !!this.H.R.last.trig, L: !!this.H.L.last.trig };
+    for (const h of ['R', 'L']) this.updateHand(h, input ? input[h] : null, dt);
+    this.updateMerge(input, dt, was);
+    this.updateFlying(dt);
+    if (this.rageT > 0) for (const h of ['R', 'L']) g.fx.particles.spawn(this.H[h].hold.getWorldPosition(tmp), tmp2.set((Math.random() - .5), 1.5, (Math.random() - .5)), Math.random() < .5 ? PURPLE : 0xff60c0, 0.25, 0.5);
     this.sampleWeapons(dt);
   }
 
+  updateBody(dt) {
+    const g = this.game, cam = g.camera;
+    cam.getWorldPosition(this.body.position);
+    const f = cam.getWorldDirection(tmp); f.y = 0;
+    if (f.lengthSq() > 1e-4) {
+      const yaw = Math.atan2(-f.x, -f.z);
+      let d = yaw - this.bodyYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.bodyYaw += d * Math.min(1, dt * (Math.abs(d) > 1.2 ? 8 : 2.5));
+    }
+    this.body.rotation.set(0, this.bodyYaw, 0);
+    this.body.updateMatrixWorld(true);
+    // на компьютере оружие за спиной не мешает обзору
+    for (const s of this.slots) {
+      if (s.hand || s.fly) continue;
+      s.mesh.visible = !this.broken;
+      const hv = s.hover; s.hover = Math.max(0, s.hover - dt * 4);
+      if (s.mesh.material && s.mesh.material.emissive) s.mesh.material.emissive.setRGB(0.35 * hv, 0.1 * hv, 0.6 * hv);
+    }
+  }
+
+  updateHand(h, I, dt) {
+    const g = this.game, H = this.H[h], L = H.last;
+    I = I || { trig: false, grip: false, touch: false, cycle: false, guard: false, raw: { trig: 0, grip: 0 } };
+    if (this.disabled) I = { ...I, trig: false, grip: false, cycle: false, guard: false };
+    H.raw = I.raw || H.raw;
+    H.hidden = Math.max(0, H.hidden - dt);
+    // скорость руки
+    const pos = H.hold.getWorldPosition(new THREE.Vector3());
+    if (H.prevPos && dt > 0) H.vel.lerp(tmp.subVectors(pos, H.prevPos).divideScalar(dt), 0.5);
+    H.prevPos = pos;
+    const P = g.powers;
+
+    // подсветка ближайшего оружия на теле
+    const near = (!H.slot && !P.holding(h) && !this.broken) ? this.nearSlot(pos) : null;
+    if (near) near.hover = 1;
+    if (near && near !== H.hoverSlot && this.vr) g.haptic(h, 0.25, 25);
+    H.hoverSlot = near;
+
+    // --- хват ---
+    if (I.grip && !L.grip) {
+      if (near && this.vr) this.draw(h, near);
+      else if (this.catchFlying(h, pos)) {}
+      else if (I.finger) this.startFinger(h);
+      else {
+        const res = P.grab(h, { point: this.vr && !I.touch });
+        if (res === 'point') this.startFinger(h);
+      }
+      if (H.charge && (H.slot || P.holding(h) || H.finger)) this.stopCharge(h);
+    }
+    if (!I.grip && L.grip) {
+      if (H.slot && this.vr) {
+        const sp = H.vel.length();
+        this.letGo(h, sp > 3.2 ? H.vel.clone().multiplyScalar(2.2).add(tmp.set(0, 1, 0)) : null);
+      }
+      if (P.holding(h)) P.release(h);
+      this.stopFinger(h);
+    }
+    if (H.finger) {
+      // палец согнули (курок) — магия пальца прекращается
+      if (this.vr && I.touch && !I.finger && H.fingerSt.t > 0.25) this.stopFinger(h);
+      else {
+        const { dir } = this.aim(h);
+        const ok = fingerTick(g, H.finger, this.fingerTip(h), dir, dt, H.fingerSt);
+        if (!ok) { this.stopFinger(h); g.hud.toast('Мало маны'); }
+      }
+    }
+
+    // --- курок ---
+    if (I.trig && !L.trig) {
+      if (H.slot) this.trySkill(h);
+      else if (!I.grip && !P.holding(h)) this.startCharge(h);
+    }
+    if (H.charge) {
+      H.charge.t += dt;
+      const C = H.charge, k = Math.min(1, C.t / C.sp.charge);
+      const pulse = k >= 1 ? 1 + Math.sin(g.time * 30) * 0.15 : 1;
+      H.orb.scale.setScalar((0.5 + 1.6 * k) * pulse);
+      H.orb.userData.halo.material.opacity = 0.3 + 0.3 * k;
+      if (Math.random() < 0.6) {
+        const o = this.palm(h);
+        const a = tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(0.25);
+        g.fx.particles.spawn(o.clone().add(a), a.multiplyScalar(-3), k >= 1 ? 0xffffff : PURPLE, 0.06, 0.12);
+      }
+      if (k >= 1 && !C.full) { C.full = true; g.haptic(h, 0.5, 40); }
+      if (this.vr && C.t > 0.1) g.haptic(h, 0.08 + 0.2 * k, 16);
+      if (!this.merge) {
+        if (!I.trig && L.trig) this.fireCharge(h);
+        else if (C.t > C.sp.charge + 0.7) this.fireCharge(h);   // время каста вышло — выстрел
+      }
+    }
+
+    // --- смена заклинания ---
+    if (I.cycle) this.nextSpell(h, 1);
+
+    // --- B/Y: короткое нажатие — толчок, удержание — щит ---
+    if (I.guard && !L.guard) H.guardT = 0;
+    let shield = false;
+    if (I.guard && H.guardT >= 0) { H.guardT += dt; if (H.guardT > 0.25 || !this.vr) shield = true; }
+    if (!I.guard && L.guard) { if (this.vr && H.guardT >= 0 && H.guardT <= 0.25) P.push(h); H.guardT = -1; }
+    this.updateShield(h, shield, dt);
+
+    // --- поза пальцев ---
+    this.poseHand(h, I);
+    H.model.update(dt);
+    // оружие вырастает в руке
+    if (H.slot) {
+      const m = H.slot.mesh;
+      if (H.slot.grow < 1) { H.slot.grow = Math.min(1, H.slot.grow + dt * 5); m.scale.setScalar(H.slot.grow); }
+      m.visible = H.hidden <= 0 && !this.broken;
+      const bk = g.gore && g.gore.enabled ? this.bloody : 0;
+      if (m.material && m.material.color) m.material.color.setRGB(1, 1 - bk * 0.55, 1 - bk * 0.55);
+    }
+    H.last = { trig: I.trig, grip: I.grip, guard: I.guard };
+  }
+
+  nearSlot(p) {
+    let best = null, bd = REACH_SLOT;
+    for (const s of this.slots) {
+      if (s.hand || s.fly) continue;
+      const d = this.slotWorld(s, tmp2).distanceTo(p);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best;
+  }
+  catchFlying(h, p) {
+    for (const f of this.flying) {
+      if (f.mesh.position.distanceTo(p) < REACH_CATCH) {
+        this.game.scene.remove(f.mesh); this.flying.splice(this.flying.indexOf(f), 1); f.slot.fly = null;
+        this.draw(h, f.slot); f.slot.grow = 1; f.slot.mesh.scale.setScalar(1);
+        this.game.sfx.clang(); this.game.fx.text(p.clone().add(tmp.set(0, 0.25, 0)), 'Поймал!', { color: '#e0b0ff', size: 0.16, life: 0.5 });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  poseHand(h, I) {
+    const H = this.H[h], M = H.model, P = this.game.powers;
+    const raw = H.raw || {};
+    if (H.slot) M.pose({ index: 1, middle: 1, ring: 1, pinky: 1, thumb: 1, up: 0, wrap: true, wrapR: H.slot.def.gripR, spread: 0 });
+    else if (H.finger) M.pose({ index: 0, middle: 1, ring: 1, pinky: 1, thumb: 0.9, up: 0.3, wrap: false, spread: 0 });
+    else if (P.holding(h)) { const tk = P.hands[h].tk; M.pose({ index: tk ? 0.55 : 0.75, middle: tk ? 0.6 : 0.75, ring: tk ? 0.65 : 0.75, pinky: tk ? 0.7 : 0.75, thumb: 0.55, up: 0, wrap: false, spread: tk ? 0.8 : 0.3 }); }
+    else if (H.charge || H.shieldOn) M.pose({ index: 0.08, middle: 0.1, ring: 0.12, pinky: 0.15, thumb: 0.05, up: 0, wrap: false, spread: 1 });
+    else if (!this.vr) M.pose({ index: 0.45, middle: 0.5, ring: 0.55, pinky: 0.6, thumb: 0.4, up: 0.5, wrap: false, spread: 0.2 });
+    else {
+      // свободная рука повторяет пальцы игрока: курок — указательный, хват — остальные
+      const t = Math.max(raw.trig || 0, I.touch ? 0.28 : 0), gr = raw.grip || 0;
+      M.pose({ index: t, middle: gr, ring: gr, pinky: gr, thumb: raw.thumb ? 0.9 : 0.25, up: gr > 0.6 && !raw.thumb ? 1 : 0, wrap: false, spread: (1 - gr) * 0.5 });
+    }
+  }
+
+  updateMerge(input, dt, was = {}) {
+    const g = this.game, R = this.H.R, L = this.H.L;
+    const both = R.charge && L.charge;
+    if (!this.merge && both) {
+      const close = this.vr ? this.palm('R').distanceTo(this.palm('L', tmp3)) < MERGE_DIST : (this.mouse.l && this.mouse.r);
+      if (close) {
+        this.merge = { t: Math.min(R.charge.t, L.charge.t) * 0.5 };
+        R.orb.visible = L.orb.visible = false; this.mergeOrb.visible = true;
+        g.fx.text(g.bossHead.clone().addScaledVector(this.forwardFlat(), 1.4).add(tmp.set(0, -0.4, 0)), 'Мощная магия: ' + BIG[this.bigKind()].name, { color: '#ffb0ff', size: 0.14, life: 0.9 });
+        g.sfx.magic(); g.haptic('L', 0.7, 80); g.haptic('R', 0.7, 80);
+      }
+    }
+    if (this.merge) {
+      if (!R.charge || !L.charge) { this.merge = null; this.mergeOrb.visible = false; return; }
+      const M = this.merge; M.t += dt;
+      const k = Math.min(1, M.t / 1.4);
+      const c = this.vr ? this.palm('R').lerp(this.palm('L', tmp3), 0.5) : g.camera.localToWorld(tmp.set(0, -0.25, -0.75));
+      this.mergeOrb.position.copy(c);
+      this.mergeOrb.scale.setScalar((0.6 + 1.6 * k) * (k >= 1 ? 1 + Math.sin(g.time * 30) * 0.12 : 1));
+      for (let i = 0; i < 2; i++) {
+        const a = tmp2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(0.5);
+        g.fx.particles.spawn(c.clone().add(a), a.multiplyScalar(-3), Math.random() < 0.3 ? 0xffffff : PURPLE, 0.09, 0.17, { star: Math.random() < 0.3 });
+      }
+      if (this.vr) { g.haptic('L', 0.15 + 0.3 * k, 16); g.haptic('R', 0.15 + 0.3 * k, 16); }
+      const released = input && ((!input.R.trig && was.R) || (!input.L.trig && was.L));
+      if (released || M.t > 2.3) this.fireMerge();
+    } else if (this.vr && !R.charge && !L.charge && !R.slot && !L.slot) {
+      // хлопок ладонями
+      const d = this.palm('R').distanceTo(this.palm('L', tmp3));
+      const closing = tmp.subVectors(R.vel, L.vel).dot(tmp2.subVectors(this.palm('L'), this.palm('R')).normalize());
+      if (d < 0.16 && closing > 2.2 && this.cd.clap <= 0) this.tryClap();
+    }
+  }
+
   updateDesktopHands(dt) {
-    const d = this.def;
-    const idlePos = new THREE.Vector3(...d.swing[0][1]), idleQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(...d.swing[0][2], 'YXZ'));
-    // покачивание
     const bob = Math.sin(this.game.time * 2) * 0.01;
-    this.deskR.position.copy(idlePos).add(tmp.set(0, bob, 0)); this.deskR.quaternion.copy(idleQ);
-    // левая рука
-    this.deskL.position.set(-0.36, -0.34 + bob, -0.52 - this.castAnim * 0.25);
-    this.deskL.rotation.set(0.85 + this.castAnim * 0.3, 0.15, 0, 'YXZ'); // кулак на ребре, большой палец вверх
-    if (d.dual) { this.deskL.position.set(-idlePos.x, idlePos.y + bob, idlePos.z); this.deskL.quaternion.copy(idleQ); }
+    for (const h of ['R', 'L']) {
+      const H = this.H[h], D = h === 'R' ? this.deskR : this.deskL, s = h === 'R' ? 1 : -1;
+      if (H.slot) {
+        const d = H.slot.def;
+        D.position.set(s * d.swing[0][1][0], d.swing[0][1][1] + bob, d.swing[0][1][2]);
+        const e = new THREE.Euler(...d.swing[0][2], 'YXZ'); if (s < 0) { e.y *= -1; e.z *= -1; }
+        D.quaternion.setFromEuler(e);
+      } else {
+        const push = H.charge ? Math.min(1, H.charge.t / H.charge.sp.charge) * 0.12 : 0;
+        D.position.set(s * 0.33, -0.32 + bob, -0.5 - push - (H.shieldOn ? 0.1 : 0));
+        D.rotation.set(0.85 + (H.charge || H.shieldOn ? -0.5 : 0), -0.15 * s, 0, 'YXZ');
+      }
+    }
     if (this.swing.t >= 0) {
+      const H = this.H[this.swing.hand]; if (!H.slot) { this.swing.t = -1; return; }
+      const d = H.slot.def;
       this.swing.t += dt / (d.dur / (this.rageT > 0 ? 1.3 : 1));
       const k = Math.min(1, this.swing.t);
       const target = this.swing.hand === 'R' ? this.deskR : this.deskL;
@@ -305,16 +752,61 @@ export class Player {
     }
   }
 
+  // ===== брошенное оружие: летит, рубит и возвращается на спину =====
+  updateFlying(dt) {
+    const g = this.game;
+    for (let i = this.flying.length - 1; i >= 0; i--) {
+      const F = this.flying[i], m = F.mesh, d = F.def;
+      F.t += dt;
+      if (!F.back) {
+        F.vel.y -= 5 * dt;
+        m.position.addScaledVector(F.vel, dt);
+        if (F.spin) { tmpQ.setFromAxisAngle(tmp.set(1, 0, 0), -F.spin * dt); m.quaternion.multiply(tmpQ); }
+        else { tmp.copy(m.position).sub(F.vel); m.lookAt(tmp); }
+        if (F.t > 0.9 || m.position.y < 0.15 || Math.hypot(m.position.x, m.position.z) > ARENA_R - 0.2 || F.hits.size >= 4) {
+          F.back = true; F.t = 0;
+          if (m.position.y < 0.15) { m.position.y = 0.15; g.fx.particles.burst(m.position, 10, 0x8a7aa0, 2, 0.12, 0.4, { grav: 6 }); g.sfx.thud(0.5); }
+        }
+        this.flyHits(F);
+      } else {
+        const target = this.slotWorld(F.slot, tmp3);
+        const to = tmp2.subVectors(target, m.position); const dist = to.length();
+        F.vel.lerp(to.normalize().multiplyScalar(Math.max(9, 22 - F.t * 2) * Math.min(1, dist + 0.3)), Math.min(1, dt * 8));
+        m.position.addScaledVector(F.vel, dt);
+        m.quaternion.slerp(tmpQ.copy(this.body.quaternion).multiply(F.slot.quat), Math.min(1, dt * 6));
+        m.scale.setScalar(Math.max(BACK_SCALE, m.scale.x - dt));
+        if (Math.random() < 0.5) g.fx.particles.spawn(m.position, tmp.set(0, 0, 0), PURPLE, 0.1, 0.3, { star: true });
+        if (dist < 0.12 || F.t > 3) { this.flying.splice(i, 1); this.toBody(F.slot); }
+      }
+    }
+  }
+  flyHits(F) {
+    const g = this.game, m = F.mesh, d = F.def;
+    const a = m.localToWorld(new THREE.Vector3(...d.hits[0].slice(0, 3)));
+    const b = m.localToWorld(new THREE.Vector3(...d.hits[d.hits.length - 1].slice(0, 3)));
+    const r = Math.max(...d.hits.map(h => h[3])) + 0.1;
+    for (const e of g.targets()) {
+      if (e.dead || F.hits.has(e)) continue;
+      const c = e.center(new THREE.Vector3());
+      if (segPointDist(a, b, c) < r + e.radius + 0.15) {
+        F.hits.add(e);
+        g.hitEnemy(e, d.dmg * 1.1 * this.dmgMult, F.vel.clone(), d.heavy ? 6 : 4, { src: 'weaponThrow', at: c.clone(), cut: d.id === 'hammer' ? null : { a: a.clone(), b: b.clone() }, blunt: d.id === 'hammer', heavy: d.heavy, crit: true });
+        g.sfx.hit(d.heavy);
+        if (d.heavy) F.vel.multiplyScalar(0.7);
+      }
+    }
+    if (g.gore && d.id !== 'hammer') g.gore.cutCorpses(a, b, F.vel.clone().setLength(4), 0.8);
+  }
+
   // Проверка попаданий оружием (по скорости клинка)
   sampleWeapons(dt) {
-    const g = this.game, d = this.def;
+    const g = this.game;
     this.parryPts.length = 0;
-    const hidden = this.weaponHidden > 0 || this.broken || this.weaponOut || this.handBusyR;
-    const hands = [['R', this.holdR, this.prevR, this.trailR]];
-    if (d.dual) hands.push(['L', this.holdL, this.prevL, this.trailL]);
-    else { this.trailL.push(this.holdL.getWorldPosition(tmp), tmp, 0); }
-    for (const [hk, hold, prev, trail] of hands) {
-      const hiddenH = hk === 'R' ? hidden : (this.weaponHidden > 0 || this.broken || g.powers.holding('L'));
+    for (const hk of ['R', 'L']) {
+      const H = this.H[hk], hold = H.hold, prev = H.prev, trail = H.trail;
+      if (!H.slot) { trail.push(hold.getWorldPosition(tmp), tmp, 0); H.prev = []; continue; }
+      const d = H.slot.def;
+      const hiddenH = H.hidden > 0 || this.broken;
       let active = !hiddenH, tipVel = null;
       const bladeA = hold.localToWorld(new THREE.Vector3(...d.hits[0].slice(0, 3)));
       const bladeB = hold.localToWorld(new THREE.Vector3(...d.hits[d.hits.length - 1].slice(0, 3)));
@@ -333,7 +825,7 @@ export class Player {
         if (speed > 2.5) this.parryPts.push(wp.clone());
         if (!active || speed < d.minSpeed) return;
         for (const e of g.targets()) {
-          if (e.dead) continue;
+          if (e.dead || e.held) continue;
           const key = hk + (this.vr ? '' : this.swing.id);
           if (e.hitCd.has(key)) continue;
           const ep = e.root.position;
@@ -345,26 +837,28 @@ export class Player {
             const k = Math.min(1.5, Math.max(0.55, speed / d.ref));
             const crit = speed > d.ref * 1.5;
             const dmg = d.dmg * k * this.dmgMult * (crit ? 1.5 : 1);
-            g.hitEnemy(e, dmg, vel.lengthSq() > 1e-6 ? vel : this.forwardFlat(), (d.heavy ? 5 : 3) * k, { src: 'melee', crit, heavy: d.heavy, at: wp.clone(), cut });
+            g.hitEnemy(e, dmg, vel.lengthSq() > 1e-6 ? vel : this.forwardFlat(), (d.heavy ? 5 : 3) * k, { src: 'melee', crit, heavy: d.heavy, blunt: d.id === 'hammer', at: wp.clone(), cut });
             g.haptic(hk, d.heavy ? 1 : 0.6, d.heavy ? 90 : 50);
           }
         }
-        // молот: удар о землю
         if (d.slam && i === 0 && wp.y < 0.3 && vel.y < -0.02 && speed > 3 && this.slamCd <= 0 && active) {
           this.slamCd = 0.7;
           const c = wp.clone().setY(0);
           g.fx.ring(c, PURPLE, 2.8, 0.5); g.fx.particles.burst(c.clone().setY(0.2), 30, 0x8a7aa0, 4, 0.2, 0.7, { grav: 9, up: 1.5 });
           aoe(g, c, 2.4, 28 * this.dmgMult, 3, { src: 'slam', lift: 4, stun: 0.8 });
-          g.sfx.boom(); g.shake(0.2); g.haptic('R', 1, 150);
+          g.sfx.boom(); g.shake(0.2); g.haptic(hk, 1, 150);
         }
       });
-      // клинок режет лежащие тела
       if (active && cut && g.gore && maxSpeed > d.minSpeed * 1.2 && tipVel) g.gore.cutCorpses(cut.a, cut.b, tipVel.clone().setLength(4), 0.8);
-      // след
       const b = hold.localToWorld(tmp.set(...d.trail[0])).clone(), t = hold.localToWorld(tmp.set(...d.trail[1])).clone();
       trail.push(b, t, hiddenH ? 0 : Math.min(1, Math.max(0, (maxSpeed - 2) / 6)));
       if (!hiddenH && maxSpeed > 7 && Math.random() < 0.5) g.fx.particles.spawn(t, tmp.set(0, 0, 0), d.color, 0.15, 0.3, { star: true });
     }
-    this.trailR.update(dt); this.trailL.update(dt);
+    this.H.R.trail.update(dt); this.H.L.trail.update(dt);
   }
+}
+
+function segPointDist(a, b, p) {
+  const ab = tmp.subVectors(b, a), t = THREE.MathUtils.clamp(tmp2.subVectors(p, a).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1);
+  return tmp2.copy(a).addScaledVector(ab, t).distanceTo(p);
 }

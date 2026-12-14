@@ -63,6 +63,7 @@ export class Enemy {
     this.spin.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
     if (Math.random() < 0.45 && !this.severed.has('head')) this.game.fx.text(this.headPos(), pick(DEATH), { bubble: true, size: 0.26, life: 1.3, rise: 0.4 });
     this.held = false;
+    this.ch.setFace && this.ch.setFace('dead');
     this.game.onKill(this);
     if (this.game.gore) this.game.gore.adoptCorpse(this);
   }
@@ -155,7 +156,7 @@ export class Enemy {
       if (this.hp <= 0) { this.die(tmp.set(0, 0, 0), 1); return; }
     }
     // враг в руке Повелителя: дёргается, ничего не может
-    if (this.held) {
+    if (this.held) { this.ch.setFace("scared");
       a.hurt = 0.6 + Math.sin(a.t * 20) * 0.3; this.stun = 1; this.attacking = -1; a.attack = 0;
       a.walkPhase += dt * 25; a.walkAmp = 1;
       animate(this.ch, a);
@@ -169,6 +170,7 @@ export class Enemy {
     tmp.normalize();
     this.root.rotation.y = Math.atan2(tmp.x, tmp.z);
     this.stun -= dt;
+    this.ch.setFace(this.held || this.disarmed || this.crippled || this.stun > 0.5 || this.bleed > 0 ? 'scared' : 'normal');
     let moving = 0;
     this.ch.body.rotation.z = 0;
     if (this.disarmed) this.root.rotation.y += Math.PI; // отворачивается и бежит
@@ -288,6 +290,7 @@ export class Projectiles {
       p.life -= dt;
       if (p.kind === 'arrow') p.vel.y -= 3 * dt;
       if (p.kind === 'fireball' && p.hostile) { tmp.copy(g.bossHead).sub(p.mesh.position).normalize().multiplyScalar(7); p.vel.lerp(tmp, Math.min(1, dt * 0.8)); }
+      const prevPos = (p.prevPos || (p.prevPos = new THREE.Vector3())).copy(p.mesh.position);
       p.mesh.position.addScaledVector(p.vel, dt);
       tmp.copy(p.mesh.position).add(p.vel);
       p.mesh.lookAt(tmp);
@@ -296,8 +299,8 @@ export class Projectiles {
       const pos = p.mesh.position;
       let remove = p.life <= 0 || pos.y < -0.1;
       if (!remove && p.hostile) {
-        // щит
-        if (g.barrierActive && pos.distanceTo(g.bossCenter) < 1.5) { this.reflect(p, 'Барьер!'); continue; }
+        // щит на руке: ловит снаряд, который пересёк его диск (свет Героя проходит насквозь)
+        if (p.kind !== 'wave' && g.player.shieldHit(prevPos, pos)) { this.reflect(p, 'Щит!'); continue; }
         // парирование оружием
         if (p.kind !== 'wave' && g.parryTest(pos)) { this.reflect(p, 'Парирование!'); continue; }
         // попадание в босса

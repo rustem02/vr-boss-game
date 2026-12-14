@@ -1,6 +1,5 @@
-// Захват и бросок, телекинез, телекинетический толчок и бросок оружия.
+// Захват и бросок, телекинез (притянуть, удержать, отбросить) и толчок. Работают обеими руками.
 import * as THREE from 'three';
-import { WEAPONS, buildWeaponMesh } from './weapons.js';
 import { ARENA_R } from './world.js';
 import { PURPLE, PURPLE_HOT } from './toon.js';
 
@@ -17,7 +16,7 @@ export class Powers {
   constructor(game) {
     this.game = game;
     this.hands = { R: this.newHand(), L: this.newHand() };
-    this.fly = null; this.pushCd = 0;
+    this.pushCd = 0;
     // луч телекинеза
     const geo = new THREE.CylinderGeometry(0.012, 0.03, 1, 6, 1, true); geo.translate(0, 0.5, 0); geo.rotateX(Math.PI / 2);
     this.beams = { R: null, L: null };
@@ -30,20 +29,19 @@ export class Powers {
 
   reset() {
     for (const h of ['R', 'L']) { const H = this.hands[h]; if (H.obj) this.drop(H.obj); this.hands[h] = this.newHand(); this.beams[h].visible = false; }
-    if (this.fly) { this.game.scene.remove(this.fly.mesh); this.fly = null; }
-    const P = this.game.player; P.weaponOut = false; P.handBusyR = false;
   }
   holding(h) { return !!this.hands[h].obj; }
 
   // точка «ладони» для захвата
   anchor(h, v = new THREE.Vector3()) {
     const g = this.game, P = g.player;
-    if (g.vr) return (h === 'R' ? P.holdR : P.holdL).localToWorld(v.set(h === 'R' ? -0.05 : 0.05, 0, -0.02));
-    // мышь: держим перед камерой, чуть справа и ниже
+    if (g.vr) return P.H[h].hold.localToWorld(v.set(h === 'R' ? -0.06 : 0.06, -0.04, -0.02));
+    // мышь: держим перед камерой, справа или слева и чуть ниже
     const cam = g.camera; cam.getWorldPosition(v);
     const f = cam.getWorldDirection(new THREE.Vector3());
     const r = new THREE.Vector3().crossVectors(f, UP).normalize();
-    return v.addScaledVector(f, 1.7).addScaledVector(r, 0.45).add(new THREE.Vector3(0, -0.35, 0));
+    const H = this.hands[h], d = H.obj && H.tk ? H.dist : 1.7;
+    return v.addScaledVector(f, d).addScaledVector(r, h === 'R' ? 0.45 : -0.45).add(new THREE.Vector3(0, -0.35, 0));
   }
 
   candidates() {
@@ -55,10 +53,10 @@ export class Powers {
   centerOf(o, v) { return o.center(v); }
 
   // ===== Захват =====
-  grab(h) {
+  // opts.point: рука показывает пальцем — если рядом нечего схватить, вернуть 'point' (магия пальца)
+  grab(h, opts = {}) {
     const g = this.game, P = g.player, H = this.hands[h];
-    if (H.obj || P.disabled || !g.running) return;
-    if (h === 'R' && P.weaponOut) { /* оружие в полёте — свободная рука может хватать */ }
+    if (H.obj || P.disabled || !g.running || P.H[h].slot) return;
     const a = this.anchor(h, new THREE.Vector3());
     const reach = g.vr ? REACH_VR : REACH_DESK;
     let best = null, bd = reach;
@@ -66,10 +64,10 @@ export class Powers {
       const d = o.center(tmp).distanceTo(a) - (isEnemy(o) ? 0.2 : (o.radius || 0.1) * 0.5);
       if (d < bd) { bd = d; best = o; }
     }
-    if (best) { this.take(h, best, false); return; }
-    // телекинез: ближайшая цель вдоль луча руки (левая рука в VR, любая на компьютере)
-    if (g.vr && h === 'R') { this.heroCheck(h); return; }
-    const { origin, dir } = P.aim(h === 'L');
+    if (best) { this.take(h, best, false); return 'grab'; }
+    if (opts.point) return 'point';
+    // телекинез: ближайшая цель вдоль луча руки
+    const { origin, dir } = P.aim(h);
     let tbest = null, ts = TK_CONE;
     for (const o of this.candidates()) {
       const c = o.center(tmp);
@@ -81,15 +79,16 @@ export class Powers {
     if (tbest) {
       if (P.mana < 6) { g.hud.toast('Мало маны для телекинеза'); return; }
       this.take(h, tbest, true);
-      H.dist = THREE.MathUtils.clamp(tbest.center(tmp).distanceTo(origin), 1.8, 6);
+      H.dist = THREE.MathUtils.clamp(tbest.center(tmp).distanceTo(origin), 1.8, 9);
       g.sfx.magic();
-      return;
+      return 'tk';
     }
     this.heroCheck(h);
+    return null;
   }
   heroCheck(h) {
     const g = this.game, hero = g.hero; if (!hero || hero.dead) return;
-    const { origin, dir } = g.player.aim(h === 'L');
+    const { origin, dir } = g.player.aim(h);
     if (tmp.subVectors(hero.center(), origin).normalize().angleTo(dir) < 0.3) g.fx.text(hero.headPos().add(tmp.set(0, 0.4, 0)), 'Свет Героя отталкивает твою хватку!', { color: '#ffe080', size: 0.2, life: 1 });
   }
   take(h, o, tk) {
@@ -97,7 +96,6 @@ export class Powers {
     H.obj = o; H.tk = tk; H.prev = null; H.hist.length = 0; H.vel.set(0, 0, 0);
     if (isEnemy(o)) { o.held = true; o.thrown = false; o.vel.set(0, 0, 0); o.attacking = -1; if (Math.random() < 0.6) g.fx.text(o.headPos(), ['Отпусти!', 'А-а-а!', 'Мама!', 'Нет-нет-нет!'][(Math.random() * 4) | 0], { bubble: true, size: 0.24, life: 1, follow: o.root, off: 1.1 }); }
     else o.setHeld(true);
-    if (h === 'R') g.player.handBusyR = true;
     g.haptic(h, 0.7, 60);
     g.sfx.thud(0.3);
     if (!tk) g.gore && isEnemy(o) && g.gore.spray(o.center(tmp), UP, 4, 1, 1, 0.03);
@@ -107,9 +105,8 @@ export class Powers {
     const g = this.game, H = this.hands[h], o = H.obj;
     if (!o) return;
     H.obj = null; this.beams[h].visible = false;
-    if (h === 'R') g.player.handBusyR = false;
     const v = H.vel.clone();
-    if (g.vr) v.multiplyScalar(H.tk ? 2.2 : 1.5);
+    if (g.vr) v.multiplyScalar(H.tk ? 3 : 1.5);
     else { // мышь: бросок вперёд туда, куда смотрит камера
       const f = g.camera.getWorldDirection(tmp);
       v.copy(f).multiplyScalar(H.tk ? 17 : 14).add(tmp2.set(0, 2.5, 0));
@@ -117,6 +114,17 @@ export class Powers {
     if (v.length() > 30) v.setLength(30);
     this.drop(o, v);
     if (v.length() > 5) { g.sfx.whoosh(); g.haptic(h, 0.5, 40); }
+  }
+  // откинуть цель телекинеза вдоль луча руки
+  fling(h, dir, speed = 20) {
+    const g = this.game, H = this.hands[h], o = H.obj; if (!o) return;
+    H.obj = null; this.beams[h].visible = false;
+    const v = dir.clone().multiplyScalar(speed).add(tmp.set(0, 2.5, 0));
+    this.drop(o, v);
+    if (isEnemy(o) && !o.dead) g.hitEnemy(o, 6 * g.player.dmgMult, dir, 0, { src: 'push', quiet: true });
+    g.fx.particles.burst(o.center(tmp), 16, PURPLE_HOT, 4, 0.12, 0.4, { star: true });
+    g.fx.text(o.center(tmp).add(tmp2.set(0, 0.6, 0)), 'Отброшен!', { color: '#e0b0ff', size: 0.18, life: 0.6 });
+    g.sfx.force(); g.haptic(h, 1, 90);
   }
   drop(o, v = new THREE.Vector3()) {
     if (isEnemy(o)) {
@@ -126,12 +134,12 @@ export class Powers {
   }
 
   // ===== Толчок =====
-  push() {
+  push(h = 'L') {
     const g = this.game, P = g.player;
     if (P.disabled || !g.running || this.pushCd > 0) return;
     if (P.mana < PUSH_COST) { g.hud.toast('Мало маны'); return; }
     P.mana -= PUSH_COST; this.pushCd = 1.1;
-    const { origin, dir } = P.aim(true);
+    const { origin, dir } = P.aim(h);
     const flat = dir.clone().setY(Math.max(-0.2, Math.min(0.3, dir.y))).normalize();
     let n = 0;
     for (const e of g.targets()) {
@@ -158,74 +166,8 @@ export class Powers {
       g.fx.particles.spawn(origin.clone().addScaledVector(dir, 0.3), tmp, Math.random() < 0.5 ? PURPLE : PURPLE_HOT, 0.12 + Math.random() * 0.1, 0.45, { star: Math.random() < 0.3, drag: 2.5 });
     }
     g.fx.ring(origin.clone().addScaledVector(dir, 1.2), PURPLE, 2.2, 0.35);
-    g.sfx.force(); g.shake(0.1); g.haptic('L', 1, 120);
+    g.sfx.force(); g.shake(0.1); g.haptic(h, 1, 120);
     g.fx.text(g.bossHead.clone().addScaledVector(P.forwardFlat(), 1.6).add(tmp.set(0, -0.3, 0)), n ? 'Толчок!' : 'Толчок', { color: '#e0b0ff', size: 0.18, life: 0.5 });
-  }
-
-  // ===== Бросок оружия =====
-  throwWeapon() {
-    const g = this.game, P = g.player;
-    if (P.disabled || !g.running || this.fly || P.broken || P.weaponOut || this.hands.R.obj) return;
-    const d = P.def;
-    const mesh = buildWeaponMesh(d);
-    P.holdR.updateWorldMatrix(true, false);
-    P.holdR.getWorldPosition(mesh.position); P.holdR.getWorldQuaternion(mesh.quaternion);
-    g.scene.add(mesh);
-    const H = this.hands.R;
-    const { dir } = P.aim(false);
-    const v = new THREE.Vector3();
-    if (g.vr && H.vel.length() > 3) v.copy(H.vel).multiplyScalar(2.2).addScaledVector(dir, 6); else v.copy(dir).multiplyScalar(18).add(tmp.set(0, 1.2, 0));
-    if (v.length() < 14) v.setLength(14);
-    if (v.length() > 32) v.setLength(32);
-    // крутится поперёк лезвия, копьё летит остриём вперёд
-    const spinAxis = new THREE.Vector3(1, 0, 0);
-    this.fly = { mesh, def: d, vel: v, t: 0, back: false, hits: new Set(), spinAxis, spin: d.reach ? 0 : (d.heavy ? 14 : 20), prevA: null, prevB: null };
-    P.weaponOut = true;
-    g.sfx.whoosh(); g.haptic('R', 0.6, 50);
-    g.fx.text(g.bossHead.clone().addScaledVector(P.forwardFlat(), 1.6), 'Бросок оружия!', { color: '#e0b0ff', size: 0.18, life: 0.5 });
-  }
-  updateFly(dt) {
-    const g = this.game, P = g.player, F = this.fly; if (!F) return;
-    F.t += dt;
-    const m = F.mesh, d = F.def;
-    if (!F.back) {
-      F.vel.y -= 5 * dt;
-      m.position.addScaledVector(F.vel, dt);
-      if (F.spin) { tmpQ.setFromAxisAngle(F.spinAxis, -F.spin * dt); m.quaternion.multiply(tmpQ); }
-      else { tmp.copy(m.position).sub(F.vel); m.lookAt(tmp); } // копьё: остриём (−Z) по полёту
-      if (F.t > 0.85 || m.position.y < 0.15 || Math.hypot(m.position.x, m.position.z) > ARENA_R - 0.2 || F.hits.size >= 4) {
-        F.back = true;
-        if (m.position.y < 0.15) { m.position.y = 0.15; g.fx.particles.burst(m.position, 10, 0x8a7aa0, 2, 0.12, 0.4, { grav: 6 }); g.sfx.thud(0.5); }
-      }
-    } else {
-      const target = P.holdR.getWorldPosition(tmp3);
-      const to = tmp2.subVectors(target, m.position); const dist = to.length();
-      F.vel.lerp(to.normalize().multiplyScalar(Math.max(14, 26 - F.t * 2)), Math.min(1, dt * 8));
-      m.position.addScaledVector(F.vel, dt);
-      tmpQ.setFromAxisAngle(F.spinAxis, -16 * dt); m.quaternion.multiply(tmpQ);
-      if (Math.random() < 0.6) g.fx.particles.spawn(m.position, tmp.set(0, 0, 0), PURPLE, 0.12, 0.35, { star: true });
-      if (dist < 0.45 || F.t > 4) {
-        g.scene.remove(m); this.fly = null; P.weaponOut = false; P.prevR = [];
-        g.haptic('R', 0.9, 70); g.sfx.clang();
-        return;
-      }
-    }
-    // лезвие: отрезок между первой и последней точкой удара
-    const a = m.localToWorld(new THREE.Vector3(...d.hits[0].slice(0, 3)));
-    const b = m.localToWorld(new THREE.Vector3(...d.hits[d.hits.length - 1].slice(0, 3)));
-    const r = Math.max(...d.hits.map(h => h[3])) + 0.1;
-    for (const e of g.targets()) {
-      if (e.dead || F.hits.has(e)) continue;
-      const c = e.center(new THREE.Vector3());
-      if (segPointDist(a, b, c) < r + e.radius + 0.15) {
-        F.hits.add(e);
-        const dmg = d.dmg * 1.1 * P.dmgMult;
-        g.hitEnemy(e, dmg, F.vel.clone(), d.heavy ? 6 : 4, { src: 'weaponThrow', at: c.clone(), cut: d.id === 'hammer' ? null : { a: a.clone(), b: b.clone() }, blunt: d.id === 'hammer', heavy: d.heavy, crit: true });
-        g.sfx.hit(d.heavy);
-        if (d.heavy) F.vel.multiplyScalar(0.7);
-      }
-    }
-    if (g.gore && d.id !== 'hammer') g.gore.cutCorpses(a, b, F.vel.clone().setLength(4), 0.8);
   }
 
   // ===== Кадр =====
@@ -249,12 +191,18 @@ export class Powers {
       // враг умер в руке — продолжаем держать его тело
       if (isEnemy(o) && o.dead) {
         o.held = false;
-        if (o.corpse) { H.obj = o = o.corpse; o.setHeld(true); } else { H.obj = null; if (h === 'R') P.handBusyR = false; continue; }
+        if (o.corpse) { H.obj = o = o.corpse; o.setHeld(true); } else { H.obj = null; continue; }
       }
-      if (!isEnemy(o) && o.life <= 1.2 && o.life !== Infinity) { o.setHeld(false); H.obj = null; if (h === 'R') P.handBusyR = false; continue; }
+      if (!isEnemy(o) && o.life <= 1.2 && o.life !== Infinity) { o.setHeld(false); H.obj = null; continue; }
       let target;
       if (H.tk) {
-        const { origin, dir } = P.aim(h === 'L');
+        const { origin, dir } = P.aim(h);
+        if (g.vr) {
+          // рывок рукой к себе — притянуть, рывок от себя — откинуть
+          const along = H.vel.dot(dir);
+          if (along < -1.8) H.dist = Math.max(1.4, H.dist + along * dt * 2.2);
+          if (along > 4.5 && H.dist > 1) { this.fling(h, dir, Math.min(30, 12 + along * 2)); continue; }
+        } else H.dist += (2 - H.dist) * Math.min(1, dt * 2.5);
         target = tmp2.copy(origin).addScaledVector(dir, H.dist);
         target.y = Math.max(0.35, target.y);
         P.mana -= TK_COST * dt;
@@ -262,7 +210,7 @@ export class Powers {
         const cur = o.center(tmp);
         target = cur.lerp(target, Math.min(1, dt * 10)).clone();
         // луч от руки к цели
-        const from = (h === 'R' ? P.holdR : P.holdL).getWorldPosition(new THREE.Vector3());
+        const from = P.H[h].hold.getWorldPosition(new THREE.Vector3());
         const bm = this.beams[h]; bm.visible = true; bm.position.copy(from);
         bm.lookAt(target); bm.scale.set(1, 1, from.distanceTo(target));
         bm.material.opacity = 0.35 + Math.sin(g.time * 30) * 0.15;
@@ -271,7 +219,6 @@ export class Powers {
       if (isEnemy(o)) { o.root.position.copy(target).add(tmp.set(0, -0.62, 0)); o.root.position.y = Math.max(-0.3, o.root.position.y); o.vel.set(0, 0, 0); }
       else o.holdAt(target);
     }
-    this.updateFly(dt);
   }
 }
 

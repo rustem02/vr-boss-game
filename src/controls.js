@@ -1,17 +1,20 @@
 // Подсказки управления для контроллеров Meta Quest 3 (Touch Plus) в VR:
 // карточки над каждым контроллером и большая доска с раскладкой перед игроком.
-// Раскладка кнопок — стандартная WebXR «xr-standard»: 0 курок, 1 хват, 3 клик стика, 4 A/X, 5 B/Y, оси 2/3 — стик.
+// Раскладка кнопок — стандартная WebXR «xr-standard»: 0 курок, 1 хват, 3 клик стика, 4 A/X, 5 B/Y, 6 упор большого пальца, оси 2/3 — стик.
 import * as THREE from 'three';
 
 export const VR_LAYOUT = {
   right: {
     title: 'Правый контроллер',
     rows: [
-      ['Взмах рукой', 'удар, режет тела'],
-      ['Курок', 'приём оружия'],
-      ['Хват', 'схватить и бросить'],
-      ['A', 'следующее оружие'],
-      ['B', 'метнуть оружие'],
+      ['Хват у плеча / пояса', 'взять оружие'],
+      ['Взмах', 'удар, режет тела'],
+      ['Отпустить хват', 'убрать (в замахе — метнуть)'],
+      ['Курок', 'заряд магии / приём оружия'],
+      ['Хват, палец вытянут', 'магия пальца'],
+      ['Хват на врага', 'схватить / телекинез'],
+      ['A', 'сменить заклинание'],
+      ['B нажать / держать', 'толчок / щит'],
       ['Стик ← →', 'поворот на 30°'],
       ['Стик ↑ / ↓', 'рык / ярость'],
       ['Клик стика', 'тёмный рывок'],
@@ -20,13 +23,25 @@ export const VR_LAYOUT = {
   left: {
     title: 'Левый контроллер',
     rows: [
-      ['Курок', 'заклинание'],
-      ['Хват', 'схватить / телекинез'],
+      ['Хват у плеча / пояса', 'взять оружие'],
+      ['Взмах', 'удар, режет тела'],
+      ['Отпустить хват', 'убрать (в замахе — метнуть)'],
+      ['Курок', 'заряд магии / приём оружия'],
+      ['Хват, палец вытянут', 'магия пальца'],
+      ['Хват на врага', 'схватить / телекинез'],
       ['X', 'сменить заклинание'],
-      ['Y (нажать)', 'толчок'],
-      ['Y (держать)', 'барьер'],
+      ['Y нажать / держать', 'толчок / щит'],
       ['Стик', 'ходьба'],
-      ['Клик стика', 'подсказки'],
+      ['Клик стика', 'подсказки вкл/выкл'],
+    ],
+  },
+  both: {
+    title: 'Обе руки',
+    rows: [
+      ['Заряды в ладонях вместе', 'мощная магия: вверх Звездопад, вниз Сверхновая, вперёд Луч Бездны'],
+      ['Хлопок ладонями', 'ударная волна, отражает снаряды'],
+      ['Телекинез: рывок к себе / от себя', 'притянуть / отбросить врага'],
+      ['Курок отпущен или заряд вышел', 'заклинание вылетает, сила зависит от заряда'],
     ],
   },
 };
@@ -57,8 +72,8 @@ function drawCard(c, w, h, side) {
   const rowH = (h - 96) / L.rows.length;
   L.rows.forEach(([k, v], i) => {
     const y = 96 + rowH * (i + 0.5);
-    c.font = `bold 30px ${FONT}`; c.fillStyle = '#ffffff'; c.fillText(k, 28, y);
-    c.font = `28px ${FONT}`; c.fillStyle = '#d8c4f0'; c.fillText(v, 270, y);
+    c.font = `bold 26px ${FONT}`; c.fillStyle = '#ffffff'; c.fillText(k, 24, y);
+    c.font = `24px ${FONT}`; c.fillStyle = '#d8c4f0'; c.fillText(v, 330, y);
   });
 }
 
@@ -76,12 +91,19 @@ function drawBoard(c, w, h, mode, extra) {
     const L = VR_LAYOUT[side];
     c.fillStyle = '#e0c0ff'; c.font = `40px ${HEAD}`; c.fillText(L.title, x, 222);
     L.rows.forEach(([k, v], i) => {
-      const y = 282 + i * 52;
-      c.font = `bold 32px ${FONT}`; c.fillStyle = '#fff'; c.fillText(k, x, y);
-      c.font = `30px ${FONT}`; c.fillStyle = '#d8c4f0'; c.fillText(v, x + 270, y);
+      const y = 276 + i * 46;
+      c.font = `bold 27px ${FONT}`; c.fillStyle = '#fff'; c.fillText(k, x, y);
+      c.font = `26px ${FONT}`; c.fillStyle = '#d8c4f0'; c.fillText(v, x + 300, y);
     });
   };
-  col('left', 60); col('right', w / 2 + 30);
+  col('left', 50); col('right', w / 2 + 20);
+  const B = VR_LAYOUT.both, by = 276 + 11 * 46 + 10;
+  c.fillStyle = '#e0c0ff'; c.font = `40px ${HEAD}`; c.fillText(B.title, 50, by);
+  B.rows.forEach(([k, v], i) => {
+    const y = by + 56 + i * 46;
+    c.font = `bold 27px ${FONT}`; c.fillStyle = '#fff'; c.fillText(k, 50, y);
+    c.font = `26px ${FONT}`; c.fillStyle = '#d8c4f0'; c.fillText(v, 560, y);
+  });
   c.textAlign = 'center';
   c.fillStyle = '#ffe080'; c.font = `bold 40px ${FONT}`;
   c.fillText(mode === 'ending' ? 'Нажми правый курок, чтобы сыграть снова' : 'Нажми правый курок, чтобы начать', w / 2, h - 70);
@@ -91,11 +113,11 @@ export class VrControls {
   constructor(game) {
     this.game = game;
     this.cards = {
-      left: panel(640, 520, 0.17, (c, w, h) => drawCard(c, w, h, 'left')),
-      right: panel(640, 570, 0.17, (c, w, h) => drawCard(c, w, h, 'right')),
+      left: panel(700, 620, 0.19, (c, w, h) => drawCard(c, w, h, 'left')),
+      right: panel(700, 670, 0.19, (c, w, h) => drawCard(c, w, h, 'right')),
     };
     for (const s of ['left', 'right']) this.cards[s].mesh.visible = false;
-    this.board = panel(1600, 830, 2.0, drawBoard);
+    this.board = panel(1600, 1100, 2.0, drawBoard);
     this.board.mesh.visible = false;
     this.boardMode = 'title';
     game.scene.add(this.board.mesh);

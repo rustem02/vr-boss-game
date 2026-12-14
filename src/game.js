@@ -120,43 +120,44 @@ export class Game {
   }
   readXR() {
     const s = this.renderer.xr.getSession(); if (!s) return null;
-    const out = { move: new THREE.Vector3(), barrier: false };
+    const out = { move: new THREE.Vector3(), hands: {} };
     const P = this.player;
     for (const src of s.inputSources) {
       const gp = src.gamepad; if (!gp) continue;
       const h = src.handedness;
+      if (h !== 'left' && h !== 'right') continue;
       const prev = this.xr.prev[h] || (this.xr.prev[h] = []);
-      const pressed = i => !!(gp.buttons[i] && gp.buttons[i].pressed);
+      const B = i => gp.buttons[i];
+      const pressed = i => !!(B(i) && B(i).pressed);
+      const touched = i => !!(B(i) && (B(i).touched || B(i).pressed));
+      const val = i => B(i) ? (B(i).value || (B(i).pressed ? 1 : 0)) : 0;
       const edge = i => pressed(i) && !prev[i];
       const ax = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0];
+      const k = h === 'left' ? 'L' : 'R';
+      // пальцы и кнопки одной руки: курок — указательный, хват — средний, безымянный и мизинец
+      out.hands[k] = {
+        trig: pressed(0), touch: touched(0), grip: pressed(1), cycle: false, guard: false,
+        raw: { trig: val(0), grip: val(1), thumb: touched(3) || touched(4) || touched(5) || touched(6) },
+      };
       if (!this.running || this.state === 'ending') {
+        out.hands[k].trig = out.hands[k].grip = false;
         if (edge(0) && h === 'right' && (this.state === 'ending' || this.state === 'title')) this.begin();
-      } else if (h === 'left') {
-        if (Math.hypot(ax[0], ax[1]) > 0.15) {
-          const f = P.forwardFlat(), r = tmp2.set(-f.z, 0, f.x);
-          out.move.addScaledVector(f, -ax[1]).addScaledVector(r, ax[0]);
+      } else {
+        out.hands[k].cycle = edge(4);     // A / X — сменить заклинание этой руки
+        out.hands[k].guard = pressed(5);  // B / Y — коротко толчок, удержание щит
+        if (h === 'left') {
+          if (Math.hypot(ax[0], ax[1]) > 0.15) {
+            const f = P.forwardFlat(), r = tmp2.set(-f.z, 0, f.x);
+            out.move.addScaledVector(f, -ax[1]).addScaledVector(r, ax[0]);
+          }
+          if (edge(3)) this.vrControls.toggle();
+        } else {
+          if (this.xr.turnReady && Math.abs(ax[0]) > 0.7) { this.snapTurn(ax[0] > 0 ? -Math.PI / 6 : Math.PI / 6); this.xr.turnReady = false; }
+          if (Math.abs(ax[0]) < 0.3 && Math.abs(ax[1]) < 0.3) this.xr.turnReady = true;
+          if (this.xr.turnReady && ax[1] < -0.75 && Math.abs(ax[0]) < 0.5) { P.tryRoar(); this.xr.turnReady = false; }
+          if (this.xr.turnReady && ax[1] > 0.75 && Math.abs(ax[0]) < 0.5) { P.tryRage(); this.xr.turnReady = false; }
+          if (edge(3)) this.pendingDash = true;
         }
-        if (edge(0)) P.tryCast();
-        // хват: схватить рядом или телекинезом издалека; отпустил — бросок
-        if (edge(1)) this.powers.grab('L');
-        if (!pressed(1) && prev[1]) this.powers.release('L');
-        if (edge(4)) P.nextSpell(1);
-        // Y: короткое нажатие — толчок, удержание — барьер
-        if (edge(5)) this.xr.yDown = this.time;
-        if (pressed(5) && this.xr.yDown != null && this.time - this.xr.yDown > 0.28) out.barrier = true;
-        if (!pressed(5) && prev[5] && this.xr.yDown != null) { if (this.time - this.xr.yDown <= 0.28) this.powers.push(); this.xr.yDown = null; }
-        if (edge(3)) this.vrControls.toggle();
-      } else if (h === 'right') {
-        if (this.xr.turnReady && Math.abs(ax[0]) > 0.7) { this.snapTurn(ax[0] > 0 ? -Math.PI / 6 : Math.PI / 6); this.xr.turnReady = false; }
-        if (Math.abs(ax[0]) < 0.3 && Math.abs(ax[1]) < 0.3) this.xr.turnReady = true;
-        if (this.xr.turnReady && ax[1] < -0.75 && Math.abs(ax[0]) < 0.5) { P.tryRoar(); this.xr.turnReady = false; }
-        if (this.xr.turnReady && ax[1] > 0.75 && Math.abs(ax[0]) < 0.5) { P.tryRage(); this.xr.turnReady = false; }
-        if (edge(0)) P.trySkill();
-        if (edge(1)) this.powers.grab('R');
-        if (!pressed(1) && prev[1]) this.powers.release('R');
-        if (edge(4)) P.setWeapon(P.weaponIdx + 1);
-        if (edge(5)) this.powers.throwWeapon();
-        if (edge(3)) this.pendingDash = true;
       }
       for (let i = 0; i < gp.buttons.length; i++) prev[i] = pressed(i);
     }
@@ -212,7 +213,7 @@ export class Game {
           this.panic(at);
         }
       }
-    } else if (killed && (opts.blunt || (opts.heavy && opts.src === 'melee' && this.player.def.id === 'hammer') || (opts.src === 'slam' && Math.random() < 0.5))) {
+    } else if (killed && (opts.blunt || (opts.heavy && opts.src === 'melee' && opts.blunt) || (opts.src === 'slam' && Math.random() < 0.5))) {
       G.explode(who, nd, 1);
       this.slowmo = Math.max(this.slowmo, this.vr ? 0.25 : 0.4);
       this.panic(at);
@@ -242,7 +243,7 @@ export class Game {
   damageBoss(amount, src, kind) {
     const P = this.player;
     if (this.state === 'ending' || this.state === 'finale' || P.hp <= 0) return;
-    if (P.barrier && kind !== 'hero') { P.mana = Math.max(0, P.mana - amount * 0.5); this.fx.impact(this.bossCenter.clone().lerp(src && src.root ? src.root.position.clone().setY(0.8) : this.bossCenter, 0.6), 'purple', 0.6); this.sfx.clang(); return; }
+    if (P.shieldBlock(src, kind, amount)) return;
     let hp = P.hp - amount;
     if (this.state === 'heroFight') hp = Math.max(P.maxHp * 0.3, hp);
     if (this.state === 'judgement') hp = Math.max(P.maxHp * 0.08, hp);
@@ -267,7 +268,7 @@ export class Game {
     const P = this.player;
     P.hp = P.maxHp; P.mana = P.maxMana; P.broken = false; P.disabled = false; P.rageT = 0;
     for (const k in P.cd) P.cd[k] = 0;
-    P.setWeapon(0);
+    P.resetLoadout();
     this.resetDolly();
     if (this.vr) { this.dolly.position.copy(START); }
     this.fx.fadeTarget = 0; this.fx.fade = 0;
@@ -475,7 +476,7 @@ export class Game {
     const xrIn = this.vr ? this.readXR() : null;
     this.scene.updateMatrixWorld();
     this.updateBoss();
-    if (this.running) this.player.update(rdt, xrIn);
+    if (this.running) this.player.update(rdt, xrIn); else this.player.updateBody(rdt);
     this.updateBoss();
     this.powers.update(dt, rdt);
     this.gore.update(dt);

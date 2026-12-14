@@ -1,7 +1,7 @@
 // Интерфейс: HTML-оверлей для мыши/клавиатуры и canvas-панели для VR (на запястье и перед глазами).
 import * as THREE from 'three';
 import { WEAPONS } from './weapons.js';
-import { SPELLS, SKILLS } from './magic.js';
+import { SPELLS, SKILLS, FINGER } from './magic.js';
 
 const $ = id => document.getElementById(id);
 
@@ -31,7 +31,7 @@ export class Hud {
     const wl = $('weapons'); if (!wl) return;
     wl.innerHTML = WEAPONS.map((w, i) => `<div class="slot" id="w${i}"><b>${w.key}</b><span>${w.name}</span></div>`).join('');
     $('spells').innerHTML = SPELLS.map((s, i) => `<div class="slot sp" id="s${i}"><span>${s.name}</span><i>${s.cost}</i></div>`).join('');
-    const ab = [['skill', 'Пробел', 'Приём оружия'], ['dash', 'Shift', 'Тёмный рывок'], ['roar', 'F', 'Рык'], ['rage', 'R', 'Ярость'], ['barrier', 'E', 'Барьер']];
+    const ab = [['skill', 'Пробел', 'Приём оружия'], ['dash', 'Shift', 'Тёмный рывок'], ['roar', 'F', 'Рык'], ['rage', 'R', 'Ярость'], ['clap', 'Z', 'Хлопок'], ['big', 'ЛКМ+ПКМ', 'Мощная магия'], ['barrier', 'E', 'Щит']];
     $('abilities').innerHTML = ab.map(([id, k, n]) => `<div class="ab" id="ab-${id}"><b>${k}</b><span>${n}</span><em></em></div>`).join('');
   }
   toast(t) { this.bannerState.toast = t; this.toastT = 1.6; const el = $('toast'); if (el) { el.textContent = t; el.classList.add('on'); } this.bannerDirty = true; }
@@ -72,15 +72,17 @@ export class Hud {
     $('hpbar').style.width = (100 * p.hp / p.maxHp).toFixed(1) + '%';
     $('hptext').textContent = `${Math.ceil(p.hp)} / ${p.maxHp}`;
     $('mpbar').style.width = (100 * p.mana / p.maxMana).toFixed(1) + '%';
-    WEAPONS.forEach((w, i) => $('w' + i).classList.toggle('on', i === p.weaponIdx && !p.broken));
-    SPELLS.forEach((s, i) => { const el = $('s' + i); el.classList.toggle('on', i === p.spellIdx); el.classList.toggle('low', p.mana < s.cost); });
-    for (const k of ['skill', 'dash', 'roar', 'rage']) {
+    const inHand = [p.weaponIn('R'), p.weaponIn('L')];
+    WEAPONS.forEach((w, i) => $('w' + i).classList.toggle('on', inHand.includes(w) && !p.broken));
+    SPELLS.forEach((s, i) => { const el = $('s' + i); el.classList.toggle('on', i === p.H.R.spellIdx); el.classList.toggle('onL', i === p.H.L.spellIdx); el.classList.toggle('low', p.mana < s.cost); });
+    for (const k of ['skill', 'dash', 'roar', 'rage', 'clap', 'big']) {
       const el = $('ab-' + k), f = p.cd[k] / p.cdMax[k];
       el.querySelector('em').style.height = (f * 100).toFixed(0) + '%';
       el.classList.toggle('ready', f <= 0);
     }
-    $('ab-skill').querySelector('span').textContent = SKILLS[p.def.id];
-    $('ab-barrier').classList.toggle('ready', p.barrier);
+    const wd = inHand[0] || inHand[1];
+    $('ab-skill').querySelector('span').textContent = wd ? SKILLS[wd.id] : 'Приём оружия';
+    $('ab-barrier').classList.toggle('active', p.H.R.shieldOn || p.H.L.shieldOn);
     $('ab-rage').classList.toggle('active', p.rageT > 0);
     const g = this.game;
     $('wave').textContent = g.waveLabel || '';
@@ -102,8 +104,14 @@ export class Hud {
     bar(20, p.hp / p.maxHp, '#d0306a', `HP ${Math.ceil(p.hp)}`);
     bar(62, p.mana / p.maxMana, '#8040ff', `Мана ${Math.floor(p.mana)}`);
     c.font = 'bold 28px sans-serif'; c.fillStyle = '#e8d0ff';
-    c.fillText(p.broken ? 'Оружие разбито' : p.def.name, 24, 136);
-    c.fillStyle = '#c890ff'; c.fillText('✦ ' + SPELLS[p.spellIdx].name, 24, 174);
+    const wn = h => { const d = p.weaponIn(h); return d ? d.name : 'пусто'; };
+    c.font = 'bold 24px sans-serif';
+    c.fillText(p.broken ? 'Оружие разбито' : `Л: ${wn('L')} · П: ${wn('R')}`, 24, 132);
+    c.fillStyle = '#c890ff';
+    c.fillText(`✦Л ${p.spell('L').name}`, 24, 164);
+    c.fillText(`✦П ${p.spell('R').name}`, 270, 164);
+    c.fillStyle = '#9a80c0'; c.font = '18px sans-serif';
+    c.fillText(`☝ ${FINGER[p.spell('L').finger].name}`, 24, 188); c.fillText(`☝ ${FINGER[p.spell('R').finger].name}`, 270, 188);
     const ab = [['skill', 'Приём'], ['dash', 'Рывок'], ['roar', 'Рык'], ['rage', 'Ярость']];
     ab.forEach(([k, n], i) => {
       const x = 24 + i * 118, f = p.cd[k] / p.cdMax[k];

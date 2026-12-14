@@ -21,7 +21,7 @@ function extr(shape, depth) {
 
 export const WEAPONS = [
   {
-    id: 'sword', name: 'Гигантский меч', key: '1', dmg: 34, ref: 6, minSpeed: 2.2, heavy: false, dur: 0.42, color: 0xd9a8ff,
+    id: 'sword', gripR: 0.036, name: 'Гигантский меч', key: '1', dmg: 34, ref: 6, minSpeed: 2.2, heavy: false, dur: 0.42, color: 0xd9a8ff,
     build() {
       const blade = extr(blade2D(1.35, 0.2, 0.3), 0.04);
       blade.rotateX(-R90); blade.translate(0, 0, -0.095);
@@ -41,7 +41,7 @@ export const WEAPONS = [
     hitWindow: [0.32, 0.66],
   },
   {
-    id: 'axe', name: 'Гигантская секира', key: '2', dmg: 46, ref: 6, minSpeed: 2.2, heavy: true, dur: 0.58, color: 0xffb0d0,
+    id: 'axe', gripR: 0.034, name: 'Гигантская секира', key: '2', dmg: 46, ref: 6, minSpeed: 2.2, heavy: true, dur: 0.58, color: 0xffb0d0,
     build() {
       const s = new THREE.Shape();
       s.moveTo(0, -0.12); s.quadraticCurveTo(0.35, -0.35, 0.45, -0.05); s.quadraticCurveTo(0.5, 0.2, 0.42, 0.45); s.quadraticCurveTo(0.3, 0.2, 0, 0.12);
@@ -49,7 +49,11 @@ export const WEAPONS = [
       const head2 = head.clone(); head2.rotateZ(Math.PI);
       head.translate(0, 0, -1.05); head2.translate(0, 0, -1.05);
       return [
-        { g: C(0.04, 0.045, 1.35), c: 0x4a2c20, r: [R90, 0, 0], p: [0, 0, -0.5] },
+        { g: C(0.033, 0.033, 0.26), c: GRIP, r: [R90, 0, 0], p: [0, 0, -0.01] },
+        { g: C(0.036, 0.04, 1.05), c: 0x4a2c20, r: [R90, 0, 0], p: [0, 0, -0.665] },
+        { g: C(0.041, 0.041, 0.025), c: GOLD, r: [R90, 0, 0], p: [0, 0, -0.145] },
+        { g: C(0.04, 0.04, 0.025), c: GOLD, r: [R90, 0, 0], p: [0, 0, 0.125] },
+        { g: new THREE.SphereGeometry(0.045, 10, 8), c: GOLD, p: [0, 0, 0.155] },
         { g: B(0.1, 0.1, 0.3), c: STEEL, p: [0, 0, -1.05] },
         { g: head, c: EDGE }, { g: head2, c: EDGE },
         { g: new THREE.ConeGeometry(0.05, 0.2, 6), c: GOLD, r: [-R90, 0, 0], p: [0, 0, -1.28] },
@@ -62,10 +66,14 @@ export const WEAPONS = [
     hitWindow: [0.38, 0.7],
   },
   {
-    id: 'hammer', name: 'Гигантский молот', key: '3', dmg: 52, ref: 5, minSpeed: 2.0, heavy: true, dur: 0.72, color: 0xa0c0ff, slam: true,
+    id: 'hammer', gripR: 0.036, name: 'Гигантский молот', key: '3', dmg: 52, ref: 5, minSpeed: 2.0, heavy: true, dur: 0.72, color: 0xa0c0ff, slam: true,
     build() {
       return [
-        { g: C(0.045, 0.05, 1.3), c: 0x3a2418, r: [R90, 0, 0], p: [0, 0, -0.45] },
+        { g: C(0.035, 0.035, 0.26), c: GRIP, r: [R90, 0, 0], p: [0, 0, -0.01] },
+        { g: C(0.04, 0.045, 0.95), c: 0x3a2418, r: [R90, 0, 0], p: [0, 0, -0.615] },
+        { g: C(0.044, 0.044, 0.025), c: GOLD, r: [R90, 0, 0], p: [0, 0, -0.145] },
+        { g: C(0.042, 0.042, 0.025), c: GOLD, r: [R90, 0, 0], p: [0, 0, 0.125] },
+        { g: new THREE.SphereGeometry(0.05, 10, 8), c: GOLD, p: [0, 0, 0.16] },
         { g: B(0.36, 0.36, 0.62), c: STEEL, p: [0, 0, -1.15], r: [0, R90, 0] },
         { g: B(0.4, 0.4, 0.08), c: GOLD, p: [0.25, 0, -1.15], r: [0, R90, 0] },
         { g: B(0.4, 0.4, 0.08), c: GOLD, p: [-0.25, 0, -1.15], r: [0, R90, 0] },
@@ -79,7 +87,7 @@ export const WEAPONS = [
     hitWindow: [0.45, 0.72],
   },
   {
-    id: 'daggers', name: 'Кинжалы-близнецы', key: '4', dmg: 16, ref: 4, minSpeed: 1.6, heavy: false, dur: 0.2, color: 0xe0b0ff, dual: true,
+    id: 'daggers', gripR: 0.03, name: 'Кинжалы-близнецы', key: '4', dmg: 16, ref: 4, minSpeed: 1.6, heavy: false, dur: 0.2, color: 0xe0b0ff, dual: true,
     build() {
       const blade = extr(blade2D(0.42, 0.07, 0.12), 0.02); blade.rotateX(-R90); blade.translate(0, 0, -0.08);
       return [
@@ -94,7 +102,7 @@ export const WEAPONS = [
     hitWindow: [0.3, 0.75],
   },
   {
-    id: 'spear', name: 'Копьё Бездны', key: '5', dmg: 40, ref: 6, minSpeed: 2.2, heavy: false, dur: 0.4, color: 0xc890ff, reach: true,
+    id: 'spear', gripR: 0.035, name: 'Копьё Бездны', key: '5', dmg: 40, ref: 6, minSpeed: 2.2, heavy: false, dur: 0.4, color: 0xc890ff, reach: true,
     build() {
       const tip = extr(blade2D(0.45, 0.16, 0.25), 0.03); tip.rotateX(-R90); tip.translate(0, 0, -2.0);
       return [

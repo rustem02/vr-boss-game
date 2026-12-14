@@ -4,17 +4,40 @@ import { PURPLE, PURPLE_HOT, mesh, toon } from './toon.js';
 import { buildWeaponMesh, WEAPONS } from './weapons.js';
 
 export const SPELLS = [
-  { id: 'orb', name: 'Сфера Бездны', cost: 14, desc: 'взрывающийся снаряд' },
-  { id: 'bolt', name: 'Фиолетовая молния', cost: 18, desc: 'бьёт цепочкой' },
-  { id: 'spikes', name: 'Шипы Бездны', cost: 24, desc: 'кристаллы из-под земли' },
-  { id: 'hole', name: 'Чёрная дыра', cost: 42, desc: 'затягивает врагов' },
+  { id: 'orb', name: 'Сфера Бездны', cost: 14, charge: 0.7, finger: 'needle', desc: 'взрывающийся снаряд' },
+  { id: 'bolt', name: 'Фиолетовая молния', cost: 18, charge: 0.8, finger: 'zap', desc: 'бьёт цепочкой' },
+  { id: 'shards', name: 'Аметистовые осколки', cost: 16, charge: 0.7, finger: 'needle', desc: 'веер режущих кристаллов' },
+  { id: 'scythe', name: 'Серп Луны', cost: 22, charge: 0.9, finger: 'laser', desc: 'летящий серп отсекает части тела' },
+  { id: 'spikes', name: 'Шипы Бездны', cost: 24, charge: 1.0, finger: 'laser', desc: 'кристаллы из-под земли' },
+  { id: 'chains', name: 'Цепи Бездны', cost: 20, charge: 0.8, finger: 'hook', desc: 'притягивают врагов к тебе' },
+  { id: 'hole', name: 'Чёрная дыра', cost: 42, charge: 1.3, finger: 'zap', desc: 'затягивает врагов' },
 ];
+// Магия указательного пальца: работает, пока держишь хват с вытянутым пальцем.
+export const FINGER = {
+  needle: { name: 'Иглы Бездны', perSec: 18 },
+  zap: { name: 'Разряд', perSec: 16 },
+  laser: { name: 'Перст Смерти', perSec: 24 },
+  hook: { name: 'Крюк-цепь', perSec: 0 },
+};
+// Мощная магия двумя руками: соедини заряженные ладони, затем отпусти.
+export const BIG = {
+  meteor: { name: 'Звездопад', hint: 'руки вверх' },
+  nova: { name: 'Сверхновая', hint: 'руки вниз' },
+  beam: { name: 'Луч Бездны', hint: 'руки вперёд' },
+};
 
 export const SKILLS = {
   sword: 'Разрез Бездны', axe: 'Секира-бумеранг', hammer: 'Сокрушение земли', daggers: 'Веер кинжалов', spear: 'Пронзающий бросок',
 };
 
-const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+const shardGeo = new THREE.OctahedronGeometry(0.07, 0); shardGeo.scale(0.6, 2.2, 0.6);
+const shardMat = new THREE.MeshBasicMaterial({ color: 0xe8c0ff });
+const hookGeo = new THREE.ConeGeometry(0.07, 0.22, 4);
+const hookMat = new THREE.MeshBasicMaterial({ color: 0xd8a0ff });
+const linkGeo = new THREE.TorusGeometry(0.035, 0.011, 4, 8);
+const linkMat = new THREE.MeshBasicMaterial({ color: 0xb070ff });
 const orbGeo = new THREE.SphereGeometry(0.2, 14, 10);
 const orbCore = new THREE.MeshBasicMaterial({ color: 0xf0d0ff });
 const orbHalo = new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -38,8 +61,11 @@ export class PlayerShots {
         if (e.dead || s.hitSet.has(e)) continue;
         if (e.center(tmp).distanceTo(pos) < s.radius + e.radius + 0.1) {
           s.hitSet.add(e);
+          if (s.onHit) { s.onHit(s, e); end = true; break; }
           if (s.explode) { end = true; break; }
-          g.hitEnemy(e, s.dmg, tmp2.copy(s.vel ?? tmp2.set(0, 0, 1)), s.force ?? 3, { src: s.kind });
+          let cut = null;
+          if (s.cutter && s.vel) { const side = tmp2.crossVectors(s.vel, UP).normalize().multiplyScalar(0.5); cut = { a: pos.clone().add(side), b: pos.clone().sub(side) }; }
+          g.hitEnemy(e, s.dmg, tmp2.copy(s.vel ?? tmp2.set(0, 0, 1)), s.force ?? 3, { src: s.kind, cut, at: pos.clone() });
           if (!s.pierce) { end = true; break; }
         }
       }
@@ -78,12 +104,12 @@ export function groundPoint(origin, dir, max = 16) {
 }
 
 // ================= Заклинания =================
-export function castSpell(game, id, origin, dir) {
-  const fx = game.fx, P = fx.particles, mult = game.player.dmgMult;
+export function castSpell(game, id, origin, dir, power = 1) {
+  const fx = game.fx, P = fx.particles, mult = game.player.dmgMult * power, sz = Math.sqrt(power);
   game.sfx.magic();
   P.burst(origin, 14, PURPLE_HOT, 2, 0.12, 0.4, { star: true });
   if (id === 'orb') {
-    const m = new THREE.Mesh(orbGeo, orbCore);
+    const m = new THREE.Mesh(orbGeo, orbCore); m.scale.setScalar(sz);
     const halo = new THREE.Mesh(orbGeo, orbHalo); halo.scale.setScalar(1.8); m.add(halo);
     m.position.copy(origin);
     game.shots.add({ kind: 'orb', mesh: m, vel: dir.clone().multiplyScalar(13), life: 2.5, radius: 0.25, dmg: 0, groundHit: true,
@@ -94,7 +120,7 @@ export function castSpell(game, id, origin, dir) {
         P.burst(c, 50, PURPLE, 6, 0.25, 0.6, { star: true });
         P.burst(c, 20, 0xffffff, 3, 0.15, 0.4);
         fx.impact(c, 'purple', 1.6);
-        aoe(game, c, 2.2, 40 * mult, 5, { src: 'orb', falloff: true, lift: 3 });
+        aoe(game, c, 2.2 * sz, 40 * mult, 5, { src: 'orb', falloff: true, lift: 3 });
         game.sfx.boom();
       } });
   } else if (id === 'bolt') {
@@ -129,7 +155,7 @@ export function castSpell(game, id, origin, dir) {
       const n = 9;
       for (let i = 0; i < n; i++) {
         const sp = mesh(spikeGeo, spikeMat, 0.02);
-        const a = i / n * Math.PI * 2, r = i === 0 ? 0 : 0.6 + Math.random() * 1.1;
+        const a = i / n * Math.PI * 2, r = i === 0 ? 0 : (0.6 + Math.random() * 1.1) * sz;
         sp.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
         sp.rotation.set((Math.random() - 0.5) * 0.6, Math.random() * 3, (Math.random() - 0.5) * 0.6);
         sp.userData.s = 0.6 + Math.random() * 0.8;
@@ -139,9 +165,50 @@ export function castSpell(game, id, origin, dir) {
         for (const sp of grp.children) { const s = sp.userData.s * (k < 0.12 ? k / 0.12 : k > 0.75 ? (1 - k) / 0.25 : 1); sp.scale.set(s, s, s); }
       });
       P.burst(gp.clone().setY(0.3), 40, PURPLE, 5, 0.25, 0.6, { star: true, up: 1.5 });
-      aoe(game, gp, 2.0, 50 * mult, 1.5, { src: 'spikes', lift: 7, stun: 1 });
+      aoe(game, gp, 2.0 * sz, 50 * mult, 1.5, { src: 'spikes', lift: 7, stun: 1 });
       game.sfx.boom();
     });
+  } else if (id === 'shards') {
+    // веер аметистовых осколков: режут то, через что пролетают
+    const n = Math.round(5 + 4 * power), side = new THREE.Vector3().crossVectors(dir, UP).normalize();
+    for (let i = 0; i < n; i++) {
+      const d = dir.clone().applyAxisAngle(UP, (i / (n - 1) - 0.5) * 0.5).addScaledVector(side, 0).add(tmp.set(0, (Math.random() - 0.5) * 0.12, 0)).normalize();
+      const m = new THREE.Mesh(shardGeo, shardMat);
+      m.position.copy(origin);
+      m.quaternion.setFromUnitVectors(UP, d);
+      game.shots.add({ kind: 'shard', mesh: m, vel: d.multiplyScalar(22), life: 0.9, radius: 0.12, dmg: 15 * mult, force: 2, cutter: true, groundHit: true,
+        update(s, dt) { s.mesh.position.addScaledVector(s.vel, dt); if (Math.random() < 0.4) P.spawn(s.mesh.position, tmp2.set(0, 0, 0), PURPLE_HOT, 0.08, 0.2, { star: true }); } });
+    }
+    game.sfx.zap();
+  } else if (id === 'scythe') {
+    // Серп Луны: горизонтальный полумесяц, пролетает насквозь и отсекает части тела
+    const flat = tmp.set(dir.x, Math.max(-0.15, Math.min(0.15, dir.y)), dir.z).normalize().clone();
+    const geo = new THREE.TorusGeometry(0.85 * sz, 0.05, 4, 24, Math.PI * 0.9);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xe0b0ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const m = new THREE.Mesh(geo, mat);
+    const glow = new THREE.Mesh(new THREE.TorusGeometry(0.85 * sz, 0.14, 4, 24, Math.PI * 0.9), new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
+    m.add(glow);
+    m.position.copy(origin); m.position.y = Math.max(0.5, origin.y);
+    // плоскость серпа горизонтальна, выпуклость вперёд
+    { const X = flat.clone().setY(0).normalize().applyAxisAngle(UP, -Math.PI * 0.45), Y = new THREE.Vector3().crossVectors(UP, X); m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, UP)); }
+    game.shots.add({ kind: 'scythe', mesh: m, vel: flat.clone().multiplyScalar(15), life: 1.1, radius: 0.75 * sz, dmg: 36 * mult, pierce: true, force: 4, cutter: true,
+      update(s, dt) { s.mesh.position.addScaledVector(s.vel, dt); mat.opacity = 1 - Math.max(0, s.t - 0.8) * 3; for (let i = 0; i < 2; i++) P.spawn(s.mesh.position.clone().add(tmp2.set((Math.random() - 0.5) * 1.4, 0, (Math.random() - 0.5) * 1.4)), tmp2.set(0, 0, 0), PURPLE, 0.15, 0.3, { star: true }); },
+      onEnd() { geo.dispose(); glow.geometry.dispose(); mat.dispose(); glow.material.dispose(); } });
+    game.sfx.swing(true);
+  } else if (id === 'chains') {
+    // Цепи Бездны: три цепи веером, каждая притягивает первого, в кого попала
+    const n = power > 1.2 ? 5 : 3;
+    for (let i = 0; i < n; i++) {
+      const d = dir.clone().applyAxisAngle(UP, (i / (n - 1) - 0.5) * 0.45).normalize();
+      const m = new THREE.Mesh(hookGeo, hookMat); m.position.copy(origin);
+      m.quaternion.setFromUnitVectors(UP, d);
+      const from = origin.clone();
+      game.shots.add({ kind: 'chain', mesh: m, vel: d.multiplyScalar(24), life: 0.6, radius: 0.3, dmg: 0, force: 0,
+        update(s, dt) { s.mesh.position.addScaledVector(s.vel, dt); chainLinks(game, from, s.mesh.position, 0.02); },
+        explode(s) {},
+        onHit(s, e) { yank(game, e, 10 * mult); } });
+    }
+    game.sfx.whoosh && game.sfx.whoosh();
   } else if (id === 'hole') {
     const gp = groundPoint(origin, dir); gp.y = 0.9;
     const grp = new THREE.Group(); grp.position.copy(gp);
@@ -182,7 +249,7 @@ export function castSpell(game, id, origin, dir) {
 }
 
 // ================= Приёмы оружия =================
-export function weaponSkill(game, def, origin, dir, player) {
+export function weaponSkill(game, def, origin, dir, player, h = 'R') {
   const fx = game.fx, P = fx.particles, mult = player.dmgMult;
   const flat = tmp.set(dir.x, 0, dir.z).normalize().clone();
   game.sfx.swing(true);
@@ -199,20 +266,20 @@ export function weaponSkill(game, def, origin, dir, player) {
   } else if (def.id === 'axe') {
     const m = buildWeaponMesh(def);
     m.position.copy(origin);
-    player.weaponHidden = 1.2;
+    player.hideWeapon(h, 1.2);
     const out = flat.clone();
     game.shots.add({ kind: 'axe', mesh: m, vel: out.clone(), life: 1.25, radius: 0.6, dmg: 42 * mult, pierce: true, force: 5,
       update(s, dt) {
         const k = s.t / 1.25;
         const dist = Math.sin(k * Math.PI) * 9;
-        const home = player.handPos();
+        const home = player.handPos(h);
         s.mesh.position.copy(home).addScaledVector(out, dist).setY(0.8 + Math.sin(k * Math.PI) * 0.4);
         s.mesh.rotation.set(0, Math.atan2(out.x, out.z), 0); s.mesh.rotateX(s.t * 25);
         s.vel.copy(out);
         if (k > 0.5 && s.hitSet.size) s.hitSet.clear();
         P.spawn(s.mesh.position, tmp2.set(0, 0, 0), PURPLE, 0.3, 0.3);
       },
-      onEnd() { player.weaponHidden = 0; } });
+      onEnd() { player.hideWeapon(h, 0); } });
   } else if (def.id === 'hammer') {
     const gp = origin.clone().addScaledVector(flat, 2.5).setY(0);
     game.later(0.15, () => {
@@ -239,12 +306,201 @@ export function weaponSkill(game, def, origin, dir, player) {
     const m = buildWeaponMesh(def);
     m.position.copy(origin);
     m.lookAt(m.position.clone().sub(dir));
-    player.weaponHidden = 0.6;
+    player.hideWeapon(h, 0.6);
     const v = dir.clone().multiplyScalar(22); if (v.y < -4) v.y = -4;
     game.shots.add({ kind: 'spear', mesh: m, vel: v, life: 0.9, radius: 0.35, dmg: 55 * mult, pierce: true, force: 6,
       update(s, dt) { s.mesh.position.addScaledVector(s.vel, dt); if (s.mesh.position.y < 0.3) s.mesh.position.y = 0.3; for (let i = 0; i < 2; i++) P.spawn(s.mesh.position, tmp2.set((Math.random() - .5) * 2, (Math.random() - .5) * 2, (Math.random() - .5) * 2), i ? 0xffffff : PURPLE, 0.25, 0.35, { star: !!i }); } });
     fx.bolt([origin.clone(), origin.clone().addScaledVector(dir, 3)], 0xc080ff, 0.03, 0.15);
   }
+}
+
+
+// ================= Цепи и рывок к себе =================
+function chainLinks(game, a, b, life) {
+  const P = game.fx.particles, d = tmp3.subVectors(b, a), n = Math.min(24, Math.ceil(d.length() / 0.35));
+  for (let i = 1; i < n; i++) P.spawn(tmp.copy(a).addScaledVector(d, i / n), tmp2.set(0, 0, 0), i % 2 ? 0xb070ff : 0x6030a0, 0.07, life + 0.03);
+}
+export function yank(game, e, dmg) {
+  if (!e || e.dead) return;
+  const P = game.player;
+  if (e.isHero) { game.fx.text(e.headPos().add(tmp.set(0, 0.4, 0)), 'Цепь рассыпалась!', { color: '#ffe080', size: 0.2, life: 0.9 }); return; }
+  game.hitEnemy(e, dmg, tmp.subVectors(game.bossCenter, e.center()).setY(0), 0, { src: 'chain', stun: 1.6, quiet: true });
+  if (e.dead) return;
+  const to = tmp.subVectors(game.bossCenter, e.center()); const dist = to.setY(0).length();
+  e.vel.copy(to.normalize().multiplyScalar(Math.min(16, 4 + dist * 1.6))).add(tmp2.set(0, 3.5, 0));
+  e.thrown = true; e.thrownSet = new Set(); e.stun = Math.max(e.stun || 0, 1.6);
+  game.fx.bolt([game.bossCenter.clone(), e.center()], 0xb070ff, 0.025, 0.2);
+  if (Math.random() < 0.5) game.fx.text(e.headPos(), ['Отпусти!', 'Нет!', 'Тянет!'][(Math.random() * 3) | 0], { bubble: true, size: 0.22, life: 0.9, follow: e.root, off: 1.1 });
+  game.sfx.thud && game.sfx.thud(0.4);
+}
+function coneTarget(game, origin, dir, maxAng, range) {
+  let best = null, bs = maxAng;
+  for (const e of game.targets()) {
+    if (e.dead) continue;
+    const v = e.center(tmp).sub(origin); const d = v.length(); if (d > range) continue;
+    const a = v.normalize().angleTo(dir) - Math.min(0.1, 0.4 / Math.max(1, d));
+    if (a < bs) { bs = a; best = e; }
+  }
+  return best;
+}
+function segDist(a, b, p) {
+  const ab = tmp2.subVectors(b, a), t = THREE.MathUtils.clamp(tmp3.subVectors(p, a).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1);
+  return tmp3.copy(a).addScaledVector(ab, t).distanceTo(p);
+}
+
+// ================= Магия указательного пальца =================
+// st — состояние руки ({ t, cd, beam }), вызывается каждый кадр, пока палец вытянут. Возвращает false, если не хватило маны.
+const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true); beamGeo.translate(0, 0.5, 0); beamGeo.rotateX(Math.PI / 2);
+export function fingerTick(game, id, origin, dir, dt, st) {
+  const P = game.player, fx = game.fx, Pa = fx.particles, mult = P.dmgMult;
+  st.t = (st.t || 0) + dt; st.cd = (st.cd || 0) - dt;
+  Pa.spawn(origin, tmp.set(0, 0.2, 0), PURPLE_HOT, 0.05, 0.15);
+  if (id === 'needle') {
+    if (st.cd > 0) return true;
+    if (P.mana < 2.2) return false;
+    P.mana -= 2.2; st.cd = 0.1;
+    const d = dir.clone().add(tmp.set((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04)).normalize();
+    const m = new THREE.Mesh(shardGeo, shardMat); m.scale.setScalar(0.6); m.position.copy(origin); m.quaternion.setFromUnitVectors(UP, d);
+    game.shots.add({ kind: 'needle', mesh: m, vel: d.multiplyScalar(32), life: 0.7, radius: 0.08, dmg: 7 * mult, force: 1, groundHit: true });
+    game.sfx.zap && Math.random() < 0.3 && game.sfx.zap();
+  } else if (id === 'zap') {
+    P.mana -= 16 * dt; if (P.mana <= 0) { P.mana = 0; return false; }
+    if (st.cd > 0) return true;
+    st.cd = 0.08;
+    const e = coneTarget(game, origin, dir, 0.35, 12);
+    const end = e ? e.center() : origin.clone().addScaledVector(dir, 4 + Math.random() * 2);
+    fx.bolt([origin.clone(), end], 0xc890ff, 0.018, 0.09);
+    if (e) { game.hitEnemy(e, 4.5 * mult, dir.clone(), 0.3, { src: 'bolt', stun: 0.35, quiet: true }); Pa.burst(end, 4, 0xe0b0ff, 2, 0.08, 0.2, { star: true }); }
+    if (Math.random() < 0.25) game.sfx.zap();
+  } else if (id === 'laser') {
+    P.mana -= 24 * dt; if (P.mana <= 0) { P.mana = 0; if (st.beam) st.beam.visible = false; return false; }
+    if (!st.beam) {
+      st.beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: 0xe8b8ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const glow = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
+      glow.scale.set(3, 3, 1); st.beam.add(glow); st.beam.frustumCulled = glow.frustumCulled = false;
+      game.scene.add(st.beam);
+    }
+    let len = 18;
+    if (dir.y < -0.02) len = Math.min(len, (origin.y - 0.02) / -dir.y);
+    const end = origin.clone().addScaledVector(dir, len);
+    const b = st.beam; b.visible = true; b.position.copy(origin); b.lookAt(end); b.scale.set(0.012, 0.012, len);
+    b.material.opacity = 0.7 + Math.sin(st.t * 60) * 0.2;
+    if (len < 17.9) { Pa.burst(end, 2, PURPLE_HOT, 2, 0.1, 0.25, { up: 1 }); }
+    if (st.cd <= 0) {
+      st.cd = 0.1;
+      for (const e of game.targets()) {
+        if (e.dead) continue;
+        if (segDist(origin, end, e.center(tmp)) < e.radius + 0.12 || segDist(origin, end, e.headPos ? e.headPos() : e.center()) < 0.25) {
+          game.hitEnemy(e, 6 * mult, dir.clone(), 0.2, { src: 'laser', quiet: true, cut: { a: origin.clone(), b: end.clone() } });
+        }
+      }
+      if (game.gore) game.gore.cutCorpses(origin, end, tmp.crossVectors(dir, UP).setLength(2), 0.6);
+    }
+  } else if (id === 'hook') {
+    if (st.cd > 0) return true;
+    if (P.mana < 9) return false;
+    st.cd = 0.75;
+    const e = coneTarget(game, origin, dir, 0.3, 16);
+    P.mana -= 9;
+    const end = e ? e.center() : origin.clone().addScaledVector(dir, 10);
+    for (let i = 0; i < 6; i++) chainLinks(game, origin, end, 0.25);
+    if (e) yank(game, e, 8 * mult);
+  }
+  return true;
+}
+export function fingerStop(st) { if (st && st.beam) st.beam.visible = false; }
+
+// ================= Мощная магия двумя руками =================
+// getAim() возвращает { origin, dir } — для луча он обновляется каждый кадр (луч следует за руками).
+export function castBig(game, kind, getAim, power = 1) {
+  const fx = game.fx, P = fx.particles, mult = game.player.dmgMult * power;
+  const { origin, dir } = getAim();
+  game.sfx.boom(); game.sfx.magic();
+  fx.screenFlash(0xa040ff, 0.25, 3);
+  fx.text(game.bossHead.clone().addScaledVector(game.player.forwardFlat(), 2).setY(game.bossHead.y + 0.4), BIG[kind].name + '!', { color: '#ff90ff', size: 0.4, life: 1.3, font: 'bold 90px sans-serif' });
+  if (kind === 'meteor') {
+    const center = groundPoint(origin, tmp.set(dir.x, -0.35, dir.z).normalize(), 12);
+    const n = Math.round(12 + 6 * power);
+    fx.ring(center, PURPLE, 4, 1.2);
+    for (let i = 0; i < n; i++) {
+      game.later(0.15 + i * 0.12, () => {
+        const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 3.8;
+        const at = center.clone().add(tmp.set(Math.cos(a) * r, 0, Math.sin(a) * r));
+        const m = new THREE.Mesh(orbGeo, new THREE.MeshBasicMaterial({ color: 0xf0d0ff }));
+        const halo = new THREE.Mesh(orbGeo, new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })); halo.scale.setScalar(2); m.add(halo);
+        m.scale.setScalar(1.3);
+        const from = at.clone().add(tmp.set(-2 + Math.random() * 4, 14, -2 + Math.random() * 4));
+        fx.add(m, 0.55, (it, k) => {
+          m.position.lerpVectors(from, at, k * k);
+          P.spawn(m.position, tmp2.set(0, 2, 0), Math.random() < 0.5 ? PURPLE : PURPLE_HOT, 0.3, 0.4);
+          if (k >= 1 && !it.done) {
+            it.done = true;
+            fx.ring(at, PURPLE, 2, 0.4); P.burst(at.clone().setY(0.3), 30, PURPLE, 5, 0.22, 0.6, { star: true, up: 1.5 });
+            aoe(game, at, 1.7, 34 * mult, 4, { src: 'meteor', lift: 5, stun: 0.8, falloff: true });
+            game.sfx.boom(); game.shake(0.12);
+          }
+        }, () => { halo.geometry !== orbGeo && halo.geometry.dispose(); halo.material.dispose(); });
+      });
+    }
+  } else if (kind === 'nova') {
+    const c = game.bossPos.clone();
+    for (let i = 0; i < 3; i++) game.later(i * 0.12, () => fx.ring(c, i === 1 ? 0xffffff : PURPLE, 9 - i * 2, 0.8, 0.1 + i * 0.3));
+    P.burst(c.clone().setY(1), 140, PURPLE, 12, 0.3, 0.9, { star: true });
+    P.burst(c.clone().setY(1), 60, 0xffffff, 8, 0.2, 0.7);
+    aoe(game, c, 8.5, 70 * mult, 9, { src: 'nova', lift: 6, stun: 2.2, falloff: true });
+    fx.screenFlash(0xffffff, 0.35, 2.5);
+    game.shake(0.5);
+  } else if (kind === 'beam') {
+    const core = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: 0xe8c4ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const glow = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: PURPLE, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.scale.set(2.4, 2.4, 1); core.add(glow); core.frustumCulled = glow.frustumCulled = false;
+    let tick = 0;
+    fx.add(core, 2.6, (it, k, dt) => {
+      const a = getAim(); const len = 22;
+      a.origin.addScaledVector(a.dir, 0.35); // начинаем чуть впереди ладоней, чтобы луч не слепил
+      const end = a.origin.clone().addScaledVector(a.dir, len);
+      const w = (k < 0.08 ? k / 0.08 : k > 0.88 ? (1 - k) / 0.12 : 1) * 0.16 * Math.sqrt(power);
+      core.position.copy(a.origin); core.lookAt(end); core.scale.set(w, w, len);
+      for (let i = 0; i < 3; i++) P.spawn(a.origin.clone().addScaledVector(a.dir, Math.random() * len), tmp.set((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3), Math.random() < 0.5 ? PURPLE : 0xffffff, 0.2, 0.3, { star: true });
+      tick += dt;
+      if (tick > 0.1) {
+        tick = 0;
+        for (const e of game.targets()) {
+          if (e.dead) continue;
+          if (segDist(a.origin, end, e.center(tmp)) < e.radius + 0.45) {
+            game.hitEnemy(e, 11 * mult, a.dir.clone(), 2.5, { src: 'beam', quiet: true, stun: 0.5, cut: { a: a.origin.clone(), b: end.clone() } });
+          }
+        }
+        if (game.gore) game.gore.cutCorpses(a.origin, end, tmp.copy(a.dir).setLength(4), 0.8);
+        game.shake(0.05);
+      }
+    }, () => { glow.material.dispose(); });
+  }
+}
+
+// Хлопок ладонями: ударная волна вперёд
+export function clapWave(game, origin, dir) {
+  const fx = game.fx, P = fx.particles, mult = game.player.dmgMult;
+  const flat = tmp.set(dir.x, 0, dir.z).normalize().clone();
+  fx.ring(origin.clone().addScaledVector(flat, 1), 0xffffff, 3, 0.4, origin.y);
+  for (let i = 0; i < 80; i++) {
+    tmp2.set((Math.random() - 0.5), (Math.random() - 0.5) * 0.6, (Math.random() - 0.5)).multiplyScalar(1.4).add(flat).normalize().multiplyScalar(10 + Math.random() * 6);
+    P.spawn(origin, tmp2, Math.random() < 0.5 ? 0xffffff : PURPLE_HOT, 0.14, 0.5, { drag: 2.5, star: Math.random() < 0.3 });
+  }
+  let n = 0;
+  for (const e of game.targets()) {
+    if (e.dead || e.held) continue;
+    const v = e.center(tmp2).sub(origin); const d = v.length();
+    if (d > 6.5 || v.setY(0).normalize().angleTo(flat) > 0.75) continue;
+    if (e.isHero) { fx.text(e.headPos().add(tmp2.set(0, 0.4, 0)), 'Хм.', { color: '#ffe080', size: 0.2, life: 0.8 }); continue; }
+    game.hitEnemy(e, 16 * mult, flat.clone(), 0, { src: 'clap', stun: 2, quiet: true });
+    if (!e.dead) { e.vel.addScaledVector(flat, 13 - d).add(tmp2.set(0, 4, 0)); e.thrown = true; e.thrownSet = new Set(); }
+    n++;
+  }
+  for (const p of game.projectiles.list) if (p.hostile && p.kind !== 'wave' && p.mesh.position.distanceTo(origin) < 6) game.projectiles.reflect(p, 'Хлоп!');
+  fx.text(game.bossHead.clone().addScaledVector(flat, 1.5), 'ХЛОП!', { color: '#ffffff', size: 0.35, life: 0.8 });
+  game.sfx.boom(); game.shake(0.2);
+  return n;
 }
 
 export { WEAPONS };
