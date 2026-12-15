@@ -2,3 +2,6 @@
 build/
 *.apk
 *.idsig
+
+# шаблон Android-сборки: создаётся Godot (Проект → Установить шаблон сборки Android)
+/android/

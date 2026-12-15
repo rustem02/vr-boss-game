@@ -38,24 +38,35 @@ Godot-версия работает прямо в шлеме как обычно
 
 ## Как собрать APK заново
 
-Нужен Godot 4.7.2 (Compatibility renderer) и шаблоны экспорта Android.
+Сборка штатная: Android-экспорт Godot через Gradle с плагином *Godot OpenXR Vendors* (5.2.1, уже лежит в
+`addons/godotopenxrvendors/`). Пресет «Meta Quest» в `export_presets.cfg` уже настроен: Gradle Build,
+подпись отладочным ключом, `XR Features → Enable Meta Plugin`, поддержка Quest 2/3/3S/Pro.
 
-**Обычный путь (рекомендую):** в Godot открой папку `godot/`, установи шаблон Android-сборки
-(Проект → Установить шаблон сборки Android), включи в пресете «Meta Quest» галочку
-`Gradle Build → Use Gradle Build`, добавь плагин *Godot OpenXR Vendors* из Asset Library и в пресете включи
-`XR Features → Enable Meta Plugin`. Дальше Экспорт → «Meta Quest» → Экспорт проекта.
+Что нужно на компьютере:
 
-**Путь без Gradle (так собран текущий APK):** в облаке, где он собирался, Gradle недоступен,
-поэтому APK экспортирован без Gradle, а затем `tools/quest_patch.py` добавил в него загрузчик OpenXR от Khronos
-(`libopenxr_loader.so` из `org.khronos.openxr:openxr_loader_for_android` 1.1.53) и записи манифеста для Quest,
-выровнял и подписал отладочным ключом:
+- Godot 4.7.2 и его шаблоны экспорта (из них нужен `android_source.zip`);
+- JDK 17;
+- Android SDK: `platform-tools`, `build-tools;36.1.0`, `platforms;android-36`, `ndk;29.0.14206865`
+  (версии берутся из шаблона Godot 4.7.2, `android/build/config.gradle`);
+- в Godot: Настройки редактора → Экспорт → Android — пути к SDK и к JDK.
+
+Шаги:
+
+1. Открой папку `godot/` в Godot → Проект → Установить шаблон сборки Android
+   (создаст `android/build/`, в репозиторий эта папка не попадает).
+2. Экспорт → «Meta Quest» → Экспорт проекта (с отладкой). Или из командной строки:
 
 ```
-godot --headless --path . --export-release "Meta Quest" build/raw.apk
-python3 tools/quest_patch.py build/raw.apk build/final-boss-quest3.apk <папка с распакованным openxr_loader aar> ~/.android/debug.keystore android androiddebugkey
+godot --headless --xr-mode off --path . --export-debug "Meta Quest" build/final-boss-quest3.apk
+adb install -r build/final-boss-quest3.apk
 ```
 
-Нужны `apktool`, `zipalign`, `apksigner` и Java.
+Если на шлеме стоит версия, подписанная другим ключом, `adb install` откажет
+(`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) — сначала `adb uninstall com.rustem.finalboss`.
+Запуск с компьютера: `adb shell am start -n com.rustem.finalboss/com.godot.game.GodotAppLauncher`.
+
+Старый путь без Gradle (`tools/quest_patch.py`, ручное добавление загрузчика OpenXR в APK) больше не нужен:
+собранный так APK на шлеме не запускался.
 
 ## Запуск на компьютере
 
