@@ -533,7 +533,11 @@ func drawWrist(p) -> void:
 	bar.call(20.0, float(p.hp) / float(p.maxHp), "#d0306a", "HP %d" % ceili(p.hp))
 	bar.call(62.0, float(p.mana) / float(p.maxMana), "#8040ff", "Мана %d" % floori(p.mana))
 	var g = game
-	if g.state == "home":
+	var C = _f(g, "court")
+	if C != null and C.active:
+		c.textAlign = "right"; c.font = "bold 22px sans-serif"; c.fillStyle = "#ffe080"
+		c.fillText(C.wristText(), W - 34, 46); c.textAlign = "left"
+	elif g.state == "home":
 		c.textAlign = "right"; c.font = "bold 22px sans-serif"; c.fillStyle = "#ffe080"
 		var gt: float = g.gateT
 		var txt := ""

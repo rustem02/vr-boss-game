@@ -43,6 +43,8 @@ var vrControls
 var snapAngle := PI / 6
 var menu
 var castle
+var interact     # касаемые предметы (печати, карта, кровать)
+var court        # день Владыки: фазы, приём, совет, ночь, осада
 var wavesTotal := WAVES.size()
 var gateT := INF
 var gateWarned := false
@@ -105,6 +107,8 @@ func _ready() -> void:
 	vrControls = VrControls.new(self)
 	menu = VrMenu.new(self)
 	castle = Castle.new(self)
+	interact = Interact.new(self)
+	court = Court.new(self)
 	player.bindDesktop()
 	_build_screens()
 	setupXR()
@@ -328,11 +332,16 @@ func panic(at: Vector3) -> void:
 func onKill(_e = null) -> void:
 	stats.kills += 1
 	castle.note("kills")
+	if _e != null: court.onKill(_e)
 	combo.n = combo.n + 1 if combo.t > 0 else 1
 	combo.t = 2.5
 	stats.bestCombo = maxi(stats.bestCombo, combo.n)
 	if combo.n >= 3:
 		fx.text(bossHead + player.forwardFlat() * 2.2 + Vector3(0.6, 0.2, 0), "%d ПОДРЯД!" % combo.n, {"color": "#ff90ff", "size": 0.28, "life": 1.0})
+
+## Чемпион недели повержен (Hero.takeHit с mortal)
+func championDown() -> void:
+	court.championDown()
 
 func spawnSoul(pos: Vector3) -> void:
 	var m := M3.new(Geo.sphere(0.08, 8, 6), BasicMat.new({"color": 0xe0b0ff}))
@@ -353,7 +362,7 @@ func damageBoss(amount: float, src = null, kind = null) -> void:
 	sfx.hurt()
 	haptic("L", 0.5, 60); haptic("R", 0.5, 60)
 	shake(0.1)
-	if P.hp <= 0 and state == "wave": fallen()
+	if P.hp <= 0 and (state == "wave" or state == "champion"): fallen()
 
 func updateBoss() -> void:
 	bossHead = camera.global_position if camera.is_inside_tree() else T3.world_pos(camera)
@@ -384,10 +393,7 @@ func begin() -> void:
 	castle.clearTemper()
 	castle.reset()
 	waveIdx = -1
-	toHome(true)
-	hud.title("ФИНАЛЬНЫЙ БОСС", "Это твой замок. Осмотрись, а когда будешь готов — дёрни рычаг «Открыть ворота»", 5)
-	hud.say(SEER, "Когда тьма поглотит сотню храбрецов, придёт Герой пророчества...", 4)
-	hud.say("Скелет-дворецкий", "Доброе утро, сир. Герои толпятся у ворот. Можно не спешить: пусть помёрзнут.", 4.5)
+	court.begin()
 
 ## мирное время в замке: ворота закрыты, двери в комнаты открыты
 func gateDelay() -> float:
@@ -408,6 +414,7 @@ func toHome(first := false) -> void:
 func openGates() -> void:
 	if state != "home" or not running: return
 	if castle.room: return
+	if court.active: court.lever(); return
 	gateT = 0
 	nextWave()
 
@@ -445,8 +452,9 @@ func spawnEnemy(type: String) -> void:
 	fx.particles.burst(e.center(), 10, 0xffffff, 1.5, 0.12, 0.4)
 
 func fallen() -> void:
-	state = "fallen"
 	castle.note("falls")
+	if court.active: court.onFallen(); return
+	state = "fallen"
 	player.disabled = true
 	hud.title("Подземелье пало раньше срока", "Пророчество не терпит спешки. Попробуй волну снова.", 4)
 	fx.fadeTarget = 0.7
@@ -459,6 +467,8 @@ func fallen() -> void:
 		fx.fadeTarget = 0; waveIdx -= 1; toHome())
 
 func waveCleared() -> void:
+	if court.active:
+		castle.note("waves"); court.fightOver(); return
 	state = "between"
 	world.openGate(false)
 	var P = player
@@ -635,7 +645,11 @@ func frame(rdt: float) -> void:
 			(tm.fn as Callable).call()
 
 	# мирное время: таймер ворот
-	if state == "home" and running and not paused:
+	if (state == "home" or state == "court") and running and not paused and court.active:
+		var P = player
+		P.hp = minf(P.maxHp, P.hp + rdt * 8)
+		waveLabel = court.label()
+	elif state == "home" and running and not paused:
 		var P = player
 		P.hp = minf(P.maxHp, P.hp + rdt * 8)
 		if gateT != INF: gateT -= rdt
@@ -649,6 +663,8 @@ func frame(rdt: float) -> void:
 		var t := maxi(0, ceili(gateT)) if gateT != INF else 0
 		waveLabel = "Покой · ворота по рычагу" if (gateT == INF or last) else "Покой · ворота через %d:%02d" % [t / 60, t % 60]
 	castle.update(dt, rdt)
+	interact.update(rdt)
+	court.update(dt, rdt)
 
 	# спавн волн
 	if state == "wave":

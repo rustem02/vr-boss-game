@@ -95,11 +95,12 @@ class Enemy extends RefCounted:
 	var airborne: bool:
 		get: return root.position.y > 0.01 or vel.y > 0.01
 
-	func _init(g, t: String, pos: Vector3, hpMul := 1.0) -> void:
+	## opts: {race, model, variant} — внешность (для посетителей приёма и изменников)
+	func _init(g, t: String, pos: Vector3, hpMul := 1.0, opts := {}) -> void:
 		var D: Dictionary = Characters.TYPES
 		if D[t].get("creature") != null and not Creatures.hasCreature(D[t].creature): t = "skeleton"
 		game = g; type = t; def = D[t]; cls = def.get("cls", t)
-		ch = Creatures.buildCreature(def.creature, def.len, def.get("fly", 0.0)) if def.get("creature") != null else Characters.buildCharacter(t)
+		ch = Creatures.buildCreature(def.creature, def.len, def.get("fly", 0.0)) if def.get("creature") != null else Characters.buildCharacter(t, opts.get("variant"), opts)
 		beast = def.get("creature") != null; undead = def.get("undead", false)
 		root = ch.root
 		scale = 0.66
@@ -121,7 +122,7 @@ class Enemy extends RefCounted:
 		severed = {}; held = false; thrown = false; bleed = 0; crippled = false; disarmed = false; dripT = 0
 		if beast:
 			if Enemies._has(g.sfx, "creature"): g.sfx.creature(def.creature)
-		elif randf() < 0.35:
+		elif randf() < 0.35 and not opts.get("quiet", false):
 			g.fx.text(headPos(), Enemies.pick(Enemies.BARKS.undead if undead else Enemies.BARKS[cls]), {"bubble": true, "size": 0.28, "life": 1.6, "follow": root, "off": 1.2})
 
 	func headPos(_v = null) -> Vector3:
@@ -272,6 +273,8 @@ class Enemy extends RefCounted:
 			Characters.animate(ch, a)
 			ch.body.rotation.z = sin(a.t * 9) * 0.3
 			return
+		if userData.has("envoy"):
+			envoyUpdate(dt); return
 		var boss: Vector3 = g.bossPos
 		var p := root.position
 		var to := Vector3(boss.x - p.x, 0, boss.z - p.z)
@@ -332,6 +335,46 @@ class Enemy extends RefCounted:
 		if crippled: # ползёт
 			ch.body.position.y = -0.3; ch.body.rotation.x = 1.1
 		else: ch.body.rotation.x = 0
+
+	## посетитель приёма: идёт к цели (userData.goal), стоит лицом к Владыке, уходит к воротам.
+	## userData.duel — изображает удары (драка орков); userData.leave — уходит; при уходе через ворота исчезает без души.
+	func envoyUpdate(dt: float) -> void:
+		var g = game
+		var a: Dictionary = anim
+		var U: Dictionary = userData
+		var p := root.position
+		var goal: Vector3 = Vector3(0, 0, Arena.GATE_Z - 0.5) if U.get("leave", false) else U.get("goal", p)
+		var to := Vector3(goal.x - p.x, 0, goal.z - p.z)
+		var d := to.length()
+		var moving := 0.0
+		stun -= dt
+		if stun <= 0 and not airborne:
+			if d > 0.3: U["arrived"] = false
+			if d > 0.15:
+				var dir := to / d
+				p += dir * def.speed * (1.3 if U.get("leave", false) else 0.9) * minf(1.0, d) * dt
+				root.position = p
+				root.rotation.y = atan2(dir.x, dir.z)
+				moving = minf(1.0, d)
+			else:
+				var face = U.get("face")
+				var f: Vector3 = (face if face is Vector3 else g.bossPos) - p
+				root.rotation.y = lerp_angle(root.rotation.y, atan2(f.x, f.z), minf(1.0, dt * 4))
+				if U.has("goal"): U["arrived"] = true
+		if U.get("leave", false) and p.z < Arena.GATE_Z + 0.2 and absf(p.x) < 3.0:
+			dead = true; gone = true; escaped = true; deadT = 2
+			Enemies._drop(root)
+			return
+		ch.setFace("scared" if (stun > 0.3 or U.get("scared", false)) else "normal")
+		if U.get("duel", false):
+			a.style = "melee"
+			a.attack = fmod(a.t * 1.6, 1.0)
+		elif a.attack > 0 and attacking < 0: a.attack = 0.0
+		physics(dt)
+		a.walkPhase += dt * 11 * moving; a.walkAmp += (moving - a.walkAmp) * minf(1, dt * 8)
+		a.cheer = U.get("cheer", false)
+		Characters.animate(ch, a)
+		ch.body.rotation.x = 0.35 if U.get("bow", false) and moving < 0.1 else 0.0
 
 	func fire(dist: float) -> void:
 		var g = game
@@ -484,6 +527,7 @@ class Hero extends RefCounted:
 	var thrown := false
 	var stun := 0.0
 	var userData := {}
+	var mortal := false        # Чемпион недели: его можно победить (Герой пророчества — нет)
 
 	func _init(g, pos: Vector3) -> void:
 		game = g
@@ -525,6 +569,16 @@ class Hero extends RefCounted:
 			g.sfx.clang()
 			say("Бесполезно!" if phase >= 2 else Enemies.pick(Enemies.HERO_LINES.parry), 1.5)
 			if state != "guard" and phase == 1 and not invuln: setState("guard")
+			return false
+		if mortal:
+			hp -= dmg * 0.7
+			flash = 1; anim.hurt = 1.0
+			vel += Vector3(dir.x, 0, dir.z).normalized() * 2
+			if hp <= 0:
+				hp = 0; dead = true; invuln = true; setState("kneel")
+				if g.has_method("championDown"): g.championDown()
+				return true
+			if randf() < 0.3: say(Enemies.pick(Enemies.HERO_LINES.hit))
 			return false
 		hp = maxf(maxHp * 0.15, hp - dmg * 0.7)
 		flash = 1; anim.hurt = 1.0
