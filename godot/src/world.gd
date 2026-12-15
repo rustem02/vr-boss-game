@@ -149,6 +149,22 @@ class World extends RefCounted:
 		Lights.fog(c, 14, 34)
 		RenderingServer.set_default_clear_color(Color.hex(c * 256 + 255))
 
+	## освещение по времени суток Владыки: morning (багровый рассвет), court (день), council (сумерки), night
+	const TIMES := {
+		"morning": {"fog": 0x2a0e18, "sky": 0xff8a7a, "ground": 0x3a1828, "hemi": 1.7, "dir": 0xffb090, "di": 1.8, "pl": 0xff6a50, "pi": 16.0},
+		"court": {"fog": 0x150c22, "sky": 0xb09cff, "ground": 0x2a1838, "hemi": 1.8, "dir": 0xf0e4ff, "di": 1.8, "pl": 0xb060ff, "pi": 18.0},
+		"council": {"fog": 0x1a0a20, "sky": 0xc07aff, "ground": 0x281030, "hemi": 1.4, "dir": 0xff9ad0, "di": 1.2, "pl": 0xd060ff, "pi": 18.0},
+		"night": {"fog": 0x05030c, "sky": 0x5a4cb0, "ground": 0x140a20, "hemi": 0.9, "dir": 0x8090ff, "di": 0.5, "pl": 0xff7a30, "pi": 22.0},
+		"siege": {"fog": 0x200808, "sky": 0xff6a6a, "ground": 0x301010, "hemi": 1.5, "dir": 0xffa080, "di": 1.6, "pl": 0xff3040, "pi": 20.0},
+	}
+	func setTime(k: String) -> void:
+		var T: Dictionary = TIMES.get(k, TIMES.court)
+		Lights.fog(T.fog, 14, 34)
+		RenderingServer.set_default_clear_color(Color.hex(int(T.fog) * 256 + 255))
+		Lights.hemi(T.sky, T.ground, T.hemi)
+		Lights.directional(T.dir, T.di, Vector3(4, 10, 6))
+		Lights.point(0, Vector3(0, 4, 2), T.pl, T.pi, 16, 1.5)
+
 static func buildWorld(scene: Node3D, fx) -> World:
 	var W := World.new()
 	W.scene = scene; W.fx = fx

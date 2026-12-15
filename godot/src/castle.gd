@@ -448,7 +448,7 @@ func pullLever(who := "hand") -> void:
 	var g = game
 	if room != null: toast("Рычаг в тронном зале"); return
 	if g.state != "home":
-		if who == "key": toast("Ворота уже открыты")
+		if who == "key": toast("Идёт приём" if g.state == "court" else "Ворота уже открыты")
 		return
 	lever.pulled = true; lever.t = 0.0
 	_sfx("clang"); _sfx("boom", [false]); g.haptic("R", 0.8, 80); g.haptic("L", 0.8, 80)
@@ -523,6 +523,7 @@ func buildBedroom(R: Dictionary) -> void:
 	todo.position = Vector3(4.93, 1.8, 0.6); todo.rotation.y = -PI / 2; g.add_child(todo)
 	var cal := makeSign("Календарь", "Дней без героев:\n0", 0.9, 0.9, "paper", {"size": 52})
 	cal.position = Vector3(1.6, 2.0, -4.93); g.add_child(cal)
+	R["cal"] = cal
 	# ковёр, тумбочка со свечой
 	var rug := M3.new(Geo.circle(1.4, 24), toon(0x4a1070)); rug.rotation.x = -PI / 2; rug.position = Vector3(0.8, 0.01, 0.3); g.add_child(rug)
 	var ns := mesh(Geo.box(0.6, 0.6, 0.5), toon(0x2a1630), 0.015); ns.position = Vector3(-0.9, 0.3, -4.4); g.add_child(ns); breakable(R, ns, "wood", 60); solid(R, -0.9, -4.4, 0.32, 0.27, ns)
@@ -836,7 +837,12 @@ func redrawBoards() -> void:
 	if chronSign:
 		chronSign.userData.redraw.call("Летопись правления",
 			"Партий сыграно: %d\nАвантюристов повержено: %d\nВолн отбито: %d\nПадений подземелья: %d\nБросков Мистером Пушистиком: %d\nГероев пророчества побеждено: 0\n(это пророчество, сир)" % [c.games, c.kills, c.waves, c.falls, c.mrFluffy])
-	if reportSign:
+	var C = _f(g, "court")
+	if reportSign and C != null:
+		var r = C.realm
+		var rep: Array = r.report
+		reportSign.userData.redraw.call("Казна", "%s\n%s\nВ ночь: дань %d, налоги с %d земель.%s" % [r.dayTitle(), r.summary(), r.tribute, r.owned.size(), ("\nВчера: " + str(rep[0])) if rep.size() else ""])
+	elif reportSign:
 		var st = _f(g, "stats")
 		reportSign.userData.redraw.call("Отчёт", "За эту партию повержено: %d. За всё правление: %d. Героев пророчества: 0. Настроение: зловещее." % [int(_f(st, "kills", 0)), c.kills])
 
@@ -940,7 +946,7 @@ func update(dt: float, rdt: float) -> void:
 		D.seal.visible = not home and g.state != "title"
 		if room == null and fading == null and armed and d < 0.75:
 			if home: go(D.R)
-			else: toast("Двери заперты, пока идёт бой")
+			else: toast("Сначала закончи приём" if g.state == "court" else "Двери заперты, пока идёт бой")
 	if room != null: nearest = Vector2(cam.x - room.exit.x, cam.z - room.exit.z).length()
 	if not armed and nearest > 1.3 and since > 0.6: armed = true
 	if room != null and fading == null and armed and nearest < 0.8: go("arena")
@@ -963,7 +969,9 @@ func update(dt: float, rdt: float) -> void:
 				pullLever("hand"); break
 	# табло ворот
 	var txt := ""
-	if home:
+	var C = _f(g, "court")
+	if C != null and C.active: txt = C.gateText()
+	elif home:
 		var last: bool = g.waveIdx >= g.wavesTotal - 1
 		var gt: float = g.gateT
 		txt = "по рычагу" if gt == INF else (fmt(gt) if gt > 0 else "открываются!")

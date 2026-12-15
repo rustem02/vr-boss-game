@@ -728,7 +728,8 @@ func on_input(event: InputEvent) -> void:
 				letGo(h, dir * 18 + Vector3(0, 1.2, 0))
 		if k == "KeyV": game.powers.push("L")
 		if k == "KeyB": game.gore.toggle()
-		if k == "KeyO" or k == "Enter": game.castle.pullLever("key")
+		if k == "KeyO" or k == "Enter":
+			if not game.interact.use(): game.castle.pullLever("key")
 	elif event is InputEventMouseButton:
 		var e := event as InputEventMouseButton
 		if not e.pressed:
