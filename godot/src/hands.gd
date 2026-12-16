@@ -96,18 +96,21 @@ static func mats() -> void:
 	if glbMat == null and loadModel(): glbMat = _glbMat()
 	Toon.outlineMat(OUTLINE_W)
 
-## Тун с картой цвета; поверх — свечение трещин (пульсирует и бежит по руке) и ступенчатый блик
-## на металле и когтях. Шейдер попадает в MatLib._cache, его прогревает Warmup.
+## Тун с картой цвета; поверх — свечение трещин (пульсирует и бежит по руке), ступенчатый блик
+## на когтях и заклёпках и слабый фиолетовый ободок по контуру кожи (glow_map: R трещины, G блик, B кожа). Шейдер попадает в MatLib._cache, его прогревает Warmup.
 static func _glbMat() -> ToonMat:
 	var m := ToonMat.new({"color": 0xffffff, "map": load(DIR + "hands_base.png"), "inject": {
-		"uniforms": "uniform sampler2D glow_map : filter_linear_mipmap, hint_default_black;\nuniform vec3 glow_col = vec3(0.62, 0.22, 1.0);\nuniform vec3 glow_hot = vec3(0.95, 0.78, 1.0);\nuniform float glow_k = 1.0;\nuniform float spec_k = 0.55;\n",
+		"uniforms": "uniform sampler2D glow_map : filter_linear_mipmap, hint_default_black;\nuniform vec3 glow_col = vec3(0.62, 0.22, 1.0);\nuniform vec3 glow_hot = vec3(0.95, 0.78, 1.0);\nuniform float glow_k = 1.0;\nuniform float spec_k = 0.55;\nuniform float rim_k = 0.16;\n",
 		"fragment": """	vec4 gm = texture(glow_map, UV);
 	vec3 vdir = normalize(CAMERA_POSITION_WORLD - v_wp);
-	float sp = step(0.93, dot(n, normalize(g_dir_dir + vdir))) * gm.g;
+	vec3 nv = dot(n, vdir) < 0.0 ? -n : n;   // у зеркальной (левой) руки нормаль может прийти вывернутой
+	float sp = step(0.93, dot(nv, normalize(g_dir_dir + vdir))) * gm.g;
 	c += sp * spec_k * (g_dir_col * 0.6 + vec3(0.25, 0.2, 0.35));
 	float pulse = 0.72 + 0.28 * sin(TIME * 2.3 - (v_lp.y + v_lp.z) * 55.0);
-	float core = smoothstep(0.55, 0.95, gm.r);
-	c = mix(c, glow_hot * (0.75 + 0.25 * pulse), core * glow_k) + glow_col * gm.r * (0.35 + 0.65 * pulse) * glow_k;
+	float rim = pow(1.0 - abs(dot(n, vdir)), 3.0);
+	c += glow_col * gm.b * (0.008 + rim * rim_k * (0.8 + 0.2 * pulse));
+	float core = smoothstep(0.5, 0.92, gm.r);
+	c = mix(c, glow_hot * (0.8 + 0.2 * pulse), core * glow_k) + glow_col * gm.r * (0.3 + 0.55 * pulse) * glow_k;
 """}})
 	m.set_shader_parameter("glow_map", load(DIR + "hands_glow.png"))
 	return m

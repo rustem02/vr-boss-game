@@ -27,12 +27,31 @@ const P_WRAP := {"index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0, "thumb"
 
 var hands := []      # [{h, pivot}]
 var handle: MeshInstance3D
+var sword: Node3D
 
 func _pose(o: Dictionary) -> void:
 	for d in hands:
 		d.h.pose(o)
 		for i in 40: d.h.update(0.05)
 	handle.visible = o.get("wrap", false)
+
+## Поворот кисти по двум направлениям в мире: fw — от кисти к локтю (вдоль предплечья), bw — куда смотрит тыл.
+## Левая рука зеркальна (root.scale.x = −1), поэтому её ось X разворачиваем.
+func _armBasis(left: bool, fw: Vector3, bw: Vector3) -> Basis:
+	fw = fw.normalized()
+	var xw := (bw - fw * bw.dot(fw)).normalized()
+	if left: xw = -xw
+	var qw := xw.cross(fw)
+	return Basis(xw, (fw - qw) * 0.70710678, (fw + qw) * 0.70710678)
+
+## Вид игрока (как на листе референса): руки подняты перед собой, тыл к глазам, пальцы вверх-вперёд
+func _povBasis(left: bool) -> Basis:
+	var sx := -1.0 if left else 1.0
+	return _armBasis(left, Vector3(0.3 * sx, -0.75, 0.6), Vector3(0.25 * sx, 0.35, 1.0))
+
+## Меч в правой руке «наизготовку»: клинок вверх, тыл кисти наружу
+func _swordBasis() -> Basis:
+	return _armBasis(false, Vector3(0.2, -0.45, 0.87), Vector3(1, 0.5, 0.2))
 
 ## Кисть тыльной стороной к камере (+Z мира), пальцы вверх
 func _backBasis(left: bool) -> Basis:
@@ -75,6 +94,13 @@ func _ready() -> void:
 	var hg := Geo.cylinder(0.016, 0.016, 0.34, 16)
 	handle = M3.new(hg, Toon.toon(0x4a3020)); handle.rotation.x = PI / 2
 	hands[0].pivot.add_child(handle)
+	# меч для вида игрока: рукоять с обмоткой, бронзовая гарда, клинок к −Z
+	sword = Node3D.new(); hands[0].pivot.add_child(sword); sword.visible = false
+	var grip := M3.new(Geo.cylinder(0.0158, 0.0158, 0.19, 14), Toon.toon(0x27324f)); grip.rotation.x = PI / 2; grip.position.z = 0.012
+	var guard := M3.new(Geo.box(0.02, 0.17, 0.022), Toon.toon(0x9a7334)); guard.position.z = -0.095
+	var pommel := M3.new(Geo.sphere(0.024, 12, 8), Toon.toon(0x9a7334)); pommel.position.z = 0.118
+	var blade := M3.new(Geo.box(0.008, 0.046, 0.72), Toon.toon(0xb9bdc9)); blade.position.z = -0.465
+	for m in [grip, guard, pommel, blade]: sword.add_child(m)
 	# позы применяются без ошибок
 	for o in [P_OPEN, P_FIST, P_POINT, P_CLAW, P_WRAP]: _pose(o)
 	var tip: Vector3 = T3.world_xf(h0.fingers[0].bones[2]) * Vector3(0, -float(h0.fingers[0].L[2]), 0)
@@ -85,13 +111,37 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(out)
 		# 1) обе руки тыльной стороной, как в VR (раскрытые)
 		for d in hands:
-			d.pivot.transform = Transform3D(_backBasis(d.left), Vector3(0.075 if not d.left else -0.075, 0, 0))
+			d.pivot.transform = Transform3D(_backBasis(d.left), Vector3(0.125 if not d.left else -0.125, 0, 0))
 		_pose(P_OPEN)
-		cam.position = Vector3(0, 0.02, 0.62); cam.look_at(Vector3(0, 0.0, 0))
+		cam.position = Vector3(0, 0.02, 0.76); cam.look_at(Vector3(0, 0.0, 0))
 		await _shot(out + "/hands_open_back.png")
 		_pose(P_RELAX)
 		cam.position = Vector3(0, -0.22, 0.5); cam.look_at(Vector3(0, -0.02, 0))
 		await _shot(out + "/hands_relax_pov.png")
+		# 1б) руки врозь, вид игрока
+		cam.fov = 62
+		for d in hands:
+			d.pivot.transform = Transform3D(_povBasis(d.left), Vector3(-0.15 if d.left else 0.15, -0.15, -0.36))
+		_pose(P_RELAX)
+		cam.position = Vector3(0, 0, 0); cam.look_at(Vector3(0, -0.07, -0.42))
+		await _shot(out + "/hands_apart_pov.png")
+		_pose(P_OPEN)
+		await _shot(out + "/hands_apart_open_pov.png")
+		# 1в) меч в правой руке, вид игрока
+		hands[1].pivot.transform = Transform3D(_povBasis(true), Vector3(-0.17, -0.2, -0.38))
+		hands[1].h.pose(P_RELAX)
+		for i in 40: hands[1].h.update(0.05)
+		hands[0].pivot.transform = Transform3D(_swordBasis(), Vector3(0.14, -0.27, -0.40))
+		hands[0].h.pose(P_WRAP)
+		for i in 40: hands[0].h.update(0.05)
+		handle.visible = false
+		sword.visible = true
+		cam.look_at(Vector3(0.03, -0.12, -0.45))
+		await _shot(out + "/hands_sword_pov.png")
+		sword.visible = false
+		cam.fov = 32
+		for d in hands:
+			d.pivot.transform = Transform3D(_backBasis(d.left), Vector3(0.075 if not d.left else -0.075, 0, 0))
 		# 2) кулак, указание, коготь
 		for nm in ["fist", "point", "claw"]:
 			_pose({"fist": P_FIST, "point": P_POINT, "claw": P_CLAW}[nm])
@@ -112,7 +162,7 @@ func _ready() -> void:
 		await _shot(out + "/hands_back_close.png")
 		cam.position = Vector3(-0.3, -0.02, 0.0); cam.look_at(Vector3(0.044, -0.03, 0.0), Vector3(0, -1, 0))
 		await _shot(out + "/hands_palm_close.png")
-		cam.position = Vector3(0.12, 0.3, 0.28); cam.look_at(Vector3(0.04, 0.05, 0.05))
+		cam.position = Vector3(0.32, 0.16, 0.12); cam.look_at(Vector3(0.04, 0.06, 0.07))
 		await _shot(out + "/hands_bracer.png")
 		cam.position = Vector3(0.1, -0.05, -0.33); cam.look_at(Vector3(0.04, -0.03, 0.0), Vector3(0, -1, 0))
 		await _shot(out + "/hands_thumb_side.png")
