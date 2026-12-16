@@ -23,8 +23,8 @@ func _init() -> void:
 	var castle = CastleS.new(g)
 	g.castle = castle
 	castle.reset()
-	ok(castle.rooms.size() == 6, "6 комнат")
-	ok(castle.doors.size() == 6, "6 дверей")
+	ok(castle.rooms.size() == 7, "7 комнат")
+	ok(castle.doors.size() == 7, "7 дверей")
 	ok(castle.propList.size() == castle.props.size() and castle.props.size() > 10, "предметы: %d" % castle.propList.size())
 	ok(castle.captives.size() == 2, "пленники")
 	var dt := 1.0 / 60.0

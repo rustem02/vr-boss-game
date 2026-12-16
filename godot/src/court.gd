@@ -6,7 +6,10 @@ class_name Court
 extends RefCounted
 
 const BUTLER := "Скелет-дворецкий"
-const TABLE_POS := Vector3(-3.0, 0, 5.0)
+const TABLE_POS := Vector3(5.2, 0, 15.0)   # стол войны — на балконе Казарм (координаты комнаты)
+const MAP_W := 1.9                          # карта на круглой столешнице (радиус 1.25)
+const MAP_H := 1.24
+const MAP_Y := 0.992
 const CHAMPIONS := ["сэр Алдрик Светлый", "архиепископ Валериан", "генерал Бранд Железный", "леди Сельвина Клинок", "паладин Орен Неукротимый"]
 const TONES := {"good": 0xffc840, "dark": 0xff3050, "calm": 0x70d0ff, "gold": 0xffe070}
 
@@ -70,6 +73,7 @@ var seals: Array = []       # [{grp, it}]
 var hintShown := false
 # тактический стол
 var table: G3
+var tableRoom = null   # комната, где стоит стол (Казармы)
 var mapCv: JsCanvas
 var pins := {}              # id -> {grp, head, dagger, it}
 var board: M3
@@ -94,9 +98,9 @@ func begin() -> void:
 	var g = game
 	g.hud.title("ВЛАДЫКА ТЬМЫ", "%s · %s" % [realm.dayTitle(), Realm.WEEKDAY_NOTE[realm.weekDay()]], 5)
 	if realm.day == 1 and realm.stats.visitors == 0:
-		g.hud.say(BUTLER, "Доброе утро, сир. Королевство ждёт вашей воли. Стол с картой — слева от трона, рычаг начинает приём.", 6)
+		g.hud.say(BUTLER, "Доброе утро, сир. Королевство ждёт вашей воли. Стол войны с картой — в Казармах, рычаг начинает приём.", 6)
 	else:
-		g.hud.say(BUTLER, "С возвращением, сир. %s" % ("Сегодня осада — готовьтесь." if realm.weekDay() == 7 else "Доклад — на доске у стола с картой."), 5)
+		g.hud.say(BUTLER, "С возвращением, сир. %s" % ("Сегодня осада — готовьтесь." if realm.weekDay() == 7 else "Доклад — на доске у стола войны в Казармах."), 5)
 	redrawAll()
 
 func setPhase(p: String) -> void:
@@ -160,8 +164,8 @@ func endCourt() -> void:
 	var g = game
 	g.world.openGate(false)
 	setPhase("council")
-	g.hud.title("Совет", "Приём окончен. Стол с картой: коснись поселения — отряд уйдёт в набег ночью. Потом рычаг «Завершить день»", 5.5)
-	g.hud.say(BUTLER, "Генералы ждут приказов у карты, сир.", 4)
+	g.hud.title("Совет", "Приём окончен. Стол войны на балконе Казарм: коснись поселения — отряд уйдёт в набег ночью. Потом рычаг «Завершить день»", 5.5)
+	g.hud.say(BUTLER, "Генералы ждут приказов у карты в Казармах, сир.", 4)
 
 func nextVisitor() -> void:
 	if queue.is_empty():
@@ -221,8 +225,7 @@ func updateEvent(dt: float) -> void:
 		for e in alive:
 			var i: int = e.userData.get("slot", 0)
 			var gp: Vector3 = g.bossPos + dir * 2.1 + perp * ((i - (n - 1) * 0.5) * 0.9)
-			var r := Vector2(gp.x, gp.z).length()
-			if r > Arena.ARENA_R - 0.6: gp *= (Arena.ARENA_R - 0.6) / r
+			gp = Arena.keepIn(gp, 0.5)
 			e.userData["goal"] = gp
 			e.userData.erase("face")
 	match C.stage:
@@ -675,27 +678,26 @@ func clearSeals() -> void:
 # ================= тактический стол =================
 func canOrder() -> bool:
 	var g = game
-	return active and phase in ["morning", "council"] and g.state == "home" and g.castle.room == null
+	return active and phase in ["morning", "council"] and g.state == "home" and g.castle.room != null and g.castle.room == tableRoom
 
 func buildTable() -> void:
 	var g = game
+	for X in g.castle.rooms:
+		if X.id == "barracks": tableRoom = X
 	var grp := G3.new("warTable")
 	grp.position = TABLE_POS
-	var to: Vector3 = Arena.START - TABLE_POS
+	var entry: Vector3 = (tableRoom.entry - Vector3(tableRoom.cx, 0, tableRoom.cz)) if tableRoom != null else Arena.START
+	var to: Vector3 = entry - TABLE_POS
 	grp.rotation.y = atan2(to.x, to.z)
 	table = grp
-	var wood := Castle.toon(0x3a2418)
-	var top := Castle.mesh(Geo.box(1.56, 0.08, 1.06), wood, 0.015); top.position.y = 0.9; grp.add_child(top)
-	for xz in [[-0.68, -0.42], [0.68, -0.42], [-0.68, 0.42], [0.68, 0.42]]:
-		var leg := Castle.mesh(Geo.cylinder(0.05, 0.06, 0.9, 8), wood, 0.012); leg.position = Vector3(xz[0], 0.45, xz[1]); grp.add_child(leg)
-	for x in [-0.78, 0.78]:
-		var sk := Castle.mesh(Geo.cone(0.05, 0.16, 6), Castle.toon(0xd8c8a0), 0.008); sk.position = Vector3(x, 1.02, 0.5); grp.add_child(sk)
+	# круглый каменный стол совета (Blender) — только следы, карта и булавки на нём
+	var top := HallKit.mesh("prop_war_table", 0.02); grp.add_child(top)
 	mapCv = JsCanvas.new(640, 416)
-	var mapM := M3.new(Geo.plane(1.44, 0.94), BasicMat.new({"map": mapCv.texture}))
-	mapM.rotation.x = -PI / 2; mapM.position.y = 0.945; grp.add_child(mapM)
+	var mapM := M3.new(Geo.plane(MAP_W, MAP_H), BasicMat.new({"map": mapCv.texture}))
+	mapM.rotation.x = -PI / 2; mapM.position.y = MAP_Y; grp.add_child(mapM)
 	for p in Realm.PROVINCES:
 		var pg := G3.new("pin_" + p.id)
-		pg.position = Vector3((p.x - 0.5) * 1.44, 0.95, (p.y - 0.5) * 0.94)
+		pg.position = Vector3((p.x - 0.5) * MAP_W, MAP_Y + 0.005, (p.y - 0.5) * MAP_H)
 		var stalk := M3.new(Geo.cylinder(0.008, 0.008, 0.1, 6), BasicMat.new({"color": 0x2a1a10})); stalk.position.y = 0.05; pg.add_child(stalk)
 		var head := G3.new("head"); head.position.y = 0.11; pg.add_child(head)
 		var ball := M3.new(Geo.sphere(0.035, 12, 10), BasicMat.new({"color": 0xd03030})); head.add_child(ball)
@@ -709,10 +711,26 @@ func buildTable() -> void:
 		var id: String = p.id
 		var it = g.interact.add(head, 0.1, func(): order(id), {"on": func(): return canOrder() and not realm.isOwned(id)})
 		pins[id] = {"grp": pg, "ball": ball, "dagger": dg, "it": it}
+	# фигурки армий, кинжал командующего, песочные часы, компас и печати — на ободе (по референсу)
+	var deco := [["prop_fig_orc", 2.5], ["prop_fig_troll", 2.85], ["prop_fig_goblin", 3.2], ["prop_fig_skeleton", 3.5], ["prop_fig_knight", 0.35],
+		["prop_hourglass", -2.4], ["prop_compass", -2.0], ["prop_seal_dark", 1.9], ["prop_seal_green", 1.6]]
+	for d in deco:
+		if not HallKit.has(d[0]): continue
+		var a: float = d[1]
+		var m := HallKit.mesh(d[0], 0.006)
+		m.position = Vector3(sin(a) * 1.43, 1.07, cos(a) * 1.43); m.rotation.y = a + PI
+		grp.add_child(m)
+	if HallKit.has("prop_cmd_dagger"):
+		var cd := HallKit.mesh("prop_cmd_dagger", 0.008)   # воткнут в карту у «Твоей башни»
+		cd.position = Vector3(0.18, MAP_Y - 0.02, 0.5 * MAP_H - 0.12); cd.rotation = Vector3(0.12, 0.6, 0.1)
+		grp.add_child(cd)
 	board = g.castle.makeSign("Владения", "", 1.5, 1.05, "dark", {"live": true, "size": 30, "titleSize": 46, "left": true, "px": 720})
-	board.position = Vector3(0, 1.85, -0.62); board.rotation.x = 0.08
+	board.position = Vector3(0, 2.15, -1.9); board.rotation.x = 0.08
 	grp.add_child(board)
-	T3.add(g.scene, grp)
+	if tableRoom != null:
+		(tableRoom.group as Node3D).add_child(grp)
+		g.destruct.add(top, {"mat": "stone", "hp": 1e9, "box": true, "fixed": true})
+	else: T3.add(g.scene, grp)
 
 func order(id: String) -> void:
 	var g = game

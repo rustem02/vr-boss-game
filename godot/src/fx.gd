@@ -258,6 +258,7 @@ var camera: Node3D
 var particles: Particles
 var items := []
 var starTex := {}
+var textCache := {}   # текст+стиль -> JsCanvas
 var ringTex: Texture2D
 var flashMat: BasicMat
 var flash: M3
@@ -314,25 +315,33 @@ func text(p: Vector3, str_in, opts := {}) -> M3:
 	var rise: float = opts.get("rise", 0.8)
 	var bubble: bool = opts.get("bubble", false)
 	var font: String = opts.get("font", "bold 72px sans-serif")
-	var cv := JsCanvas.new(1024 if bubble else 512, 256 if bubble else 128)
-	var c: Ctx2D = cv.getContext("2d")
-	var w := cv.width; var h := cv.height
-	c.font = font; c.textAlign = "center"; c.textBaseline = "middle"
-	if bubble:
-		var fs := 64
-		c.font = "bold %dpx sans-serif" % fs
-		while c.measureText(str_).width > w - 120 and fs > 30:
-			fs -= 4; c.font = "bold %dpx sans-serif" % fs
-		var tw := minf(w - 40, c.measureText(str_).width + 80)
-		c.fillStyle = "#fff"; c.strokeStyle = "#201030"; c.lineWidth = 8
-		var x0 := (w - tw) / 2.0; var y0 := 30.0; var bh := 160.0
-		c.beginPath(); c.roundRect(x0, y0, tw, bh, 60); c.fill(); c.stroke()
-		c.beginPath(); c.moveTo(w / 2.0 - 30, y0 + bh - 4); c.lineTo(w / 2.0, h - 6); c.lineTo(w / 2.0 + 30, y0 + bh - 4); c.fill()
-		c.fillStyle = "#201030"; c.fillText(str_, w / 2.0, y0 + bh / 2)
-	else:
-		c.lineWidth = 14; c.strokeStyle = stroke; c.strokeText(str_, w / 2.0, h / 2.0)
-		c.fillStyle = color; c.fillText(str_, w / 2.0, h / 2.0)
-	cv.update()
+	# одинаковые надписи («Разрез!», «Крит!») рисуются один раз: холст живёт в кэше, его текстура общая
+	var key := "%s|%s|%s|%s|%s" % [str_, color, stroke, font, bubble]
+	var cv: JsCanvas = textCache.get(key)
+	var cached := cv != null
+	if not cached:
+		cv = JsCanvas.new(1024 if bubble else 512, 256 if bubble else 128)
+		var c: Ctx2D = cv.getContext("2d")
+		var w := cv.width; var h := cv.height
+		c.font = font; c.textAlign = "center"; c.textBaseline = "middle"
+		if bubble:
+			var fs := 64
+			c.font = "bold %dpx sans-serif" % fs
+			while c.measureText(str_).width > w - 120 and fs > 30:
+				fs -= 4; c.font = "bold %dpx sans-serif" % fs
+			var tw := minf(w - 40, c.measureText(str_).width + 80)
+			c.fillStyle = "#fff"; c.strokeStyle = "#201030"; c.lineWidth = 8
+			var x0 := (w - tw) / 2.0; var y0 := 30.0; var bh := 160.0
+			c.beginPath(); c.roundRect(x0, y0, tw, bh, 60); c.fill(); c.stroke()
+			c.beginPath(); c.moveTo(w / 2.0 - 30, y0 + bh - 4); c.lineTo(w / 2.0, h - 6); c.lineTo(w / 2.0 + 30, y0 + bh - 4); c.fill()
+			c.fillStyle = "#201030"; c.fillText(str_, w / 2.0, y0 + bh / 2)
+		else:
+			c.lineWidth = 14; c.strokeStyle = stroke; c.strokeText(str_, w / 2.0, h / 2.0)
+			c.fillStyle = color; c.fillText(str_, w / 2.0, h / 2.0)
+		cv.update()
+		# реплики-пузыри почти не повторяются и крупные (1 МБ) — их не держим; короткие надписи — до 32 (≈8 МБ)
+		if not bubble and textCache.size() < 32:
+			textCache[key] = cv; cached = true
 	var mat := BasicMat.new({"map": cv.texture, "transparent": true, "depthWrite": false, "depthTest": false, "billboard": true, "renderOrder": 20})
 	var s := sprite(mat)
 	s.renderOrder = 20
@@ -348,7 +357,7 @@ func text(p: Vector3, str_in, opts := {}) -> M3:
 		var pop: float = 0.6 + k * 4 if k < 0.1 else 1.0
 		s.scale = Vector3(size * aspect * pop, size * pop, 1)
 		mat.opacity = (1 - k) * 4 if k > 0.75 else 1.0
-	var disp := func(): cv.free_canvas()
+	var disp := func(): if not cached: cv.free_canvas()
 	items.append({"obj": s, "t": 0.0, "life": life, "follow": opts.get("follow"), "off": opts.get("off", 0.0), "update": upd, "dispose": disp})
 	return s
 

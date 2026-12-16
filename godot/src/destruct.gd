@@ -13,6 +13,8 @@ const MATS := {
 	"metal": {"hp": 80.0, "inner": 0xc8c8d8, "chip": 0xb0b0c0, "cut": 0.6, "dens": 3000.0, "snd": "metal"},
 	"crystal": {"hp": 26.0, "inner": 0xffe0ff, "chip": 0xd090ff, "cut": 1.3, "dens": 1500.0, "snd": "crystal", "glow": true},
 	"bone": {"hp": 50.0, "inner": 0xfff0e0, "chip": 0xe8e0d0, "cut": 0.9, "dens": 1200.0, "snd": "bone"},
+	"glass": {"hp": 14.0, "inner": 0xe8d8ff, "chip": 0x9a70ff, "cut": 1.6, "dens": 2500.0, "snd": "crystal", "glow": true},
+	"cloth": {"hp": 18.0, "inner": 0x5a0a18, "chip": 0x7a1226, "cut": 2.2, "dens": 300.0, "snd": "wood"},
 }
 const MAX_SHARDS := 90
 const MARKS_PER := 14
@@ -341,13 +343,15 @@ func add(mesh: Node3D, o := {}) -> Dictionary:
 	var data = o.get("data")
 	if data == null: data = prepGeo(mesh)
 	var pos: PackedVector3Array = data.pos; var col: PackedColorArray = data.col
-	var bb := bbox(pos)
+	var bb: Dictionary = data.bb if data.has("bb") else bbox(pos)
 	var matName: String = o.get("mat") if o.get("mat") else "stone"
 	var M: Dictionary = MATS[matName]
 	var vol: float = o.vol if o.get("vol") else volOf(bb)
 	var c: Vector3 = bb.c
 	var r := 0.0
-	for p in pos: r = maxf(r, p.distance_to(c))
+	if data.has("r"): r = data.r
+	else:
+		for p in pos: r = maxf(r, p.distance_to(c))
 	var hp: float = float(o.hp) if o.get("hp") != null else float(roundi(M.hp * maxf(0.3, _cbrt(vol / 0.12))))
 	var deb = o.get("debris")
 	var B := {"mesh": mesh, "pos": pos, "col": col, "mat": matName, "M": M, "hp": hp, "maxHp": hp, "vol": vol, "center": c, "r": r,
@@ -355,7 +359,8 @@ func add(mesh: Node3D, o := {}) -> Dictionary:
 		"onBreak": o.get("onBreak"), "onReset": null, "world": deb == null, "marks": [], "cd": {}, "burn": 0.0,
 		"planes": o.get("planes") if o.get("planes") != null else [], "depth": int(o.get("depth", 0)),
 		"falls": o.get("falls") if o.get("falls") != null else [], "original": deb == null and not o.get("shard", false),
-		"immune": 0.0, "broken": false, "stub": false}
+		"immune": 0.0, "broken": false, "stub": false,
+		"fixed": o.get("fixed", false), "wc": null, "inv": null}   # fixed — никогда не двигается: центр и обратная матрица кэшируются
 	if deb != null: deb.breakable = B
 	list.append(B)
 	return B
@@ -364,9 +369,14 @@ func remove(B) -> void:
 	var i := _idx(list, B)
 	if i >= 0: list.remove_at(i)
 
-func worldCenter(B, _v = null) -> Vector3: return T3.world_xf(B.mesh) * B.center
+func worldCenter(B, _v = null) -> Vector3:
+	if B.fixed:
+		if B.wc == null: B.wc = T3.world_xf(B.mesh) * B.center
+		return B.wc
+	return T3.world_xf(B.mesh) * B.center
 
 func alive(B) -> bool:
+	if B.get("pending", false): return false
 	var d = B.get("debris")
 	if d != null and d.dead: return false
 	var m = B.get("mesh")
@@ -387,8 +397,13 @@ func alongSeg(a: Vector3, b: Vector3, rad: float) -> Array:
 	_wake_seg(a, b, rad)
 	var out := []
 	for B in list:
-		if not hittable(B): continue
-		var c := worldCenter(B)
+		var c: Vector3
+		if B.fixed:   # неподвижные мишени: сначала дешёвая проверка расстояния по кэшу
+			c = worldCenter(B)
+			if _segP(a, b, c).distance_to(c) >= B.r + rad or not hittable(B): continue
+		else:
+			if not hittable(B): continue
+			c = worldCenter(B)
 		var q := _segP(a, b, c)
 		if q.distance_to(c) >= B.r + rad: continue
 		if B.box != null and boxGap(B, q) > rad + 0.02: continue
@@ -398,6 +413,8 @@ func alongSeg(a: Vector3, b: Vector3, rad: float) -> Array:
 func hitSphere(p: Vector3, r: float):
 	_wake_sphere(p, r)
 	for B in list:
+		if B.fixed:
+			if worldCenter(B).distance_to(p) >= B.r + r: continue
 		if not hittable(B): continue
 		if B.box != null:
 			if boxGap(B, p) < r: return B
@@ -407,7 +424,11 @@ func hitSphere(p: Vector3, r: float):
 
 # расстояние от точки до плоского «ящика» (стены, плиты потолка) — для них сфера слишком груба
 func boxGap(B, p: Vector3) -> float:
-	var l := T3.world_xf(B.mesh).affine_inverse() * p
+	var l: Vector3
+	if B.fixed:
+		if B.inv == null: B.inv = T3.world_xf(B.mesh).affine_inverse()
+		l = B.inv * p
+	else: l = T3.world_xf(B.mesh).affine_inverse() * p
 	var bb: Dictionary = B.box
 	var c: Vector3 = bb.c; var s: Vector3 = bb.s
 	var dx := maxf(0, absf(l.x - c.x) - s.x / 2); var dy := maxf(0, absf(l.y - c.y) - s.y / 2); var dz := maxf(0, absf(l.z - c.z) - s.z / 2)
@@ -426,10 +447,29 @@ static func _q(x) -> Quaternion:
 	return Quaternion.IDENTITY
 
 ## o: {items: [{pos: Vector3, quat: Quaternion}], size: [w, h, d], mat, color, matName = "stone", hp, scene, outline = 0.03, tag = "grid"}
+## Вместо size можно дать geo (Geo с цветом вершин, например модуль из Blender): размер берётся по его рамке,
+## а сам меш центрируется (позиции плит сдвигаются так, чтобы картинка осталась на месте).
 func addGrid(o: Dictionary) -> Dictionary:
 	var items: Array = o.items
-	var size := T3.v3(o.size)
-	var geo := Geo.box(size.x, size.y, size.z)
+	var size: Vector3
+	var geo: Geo
+	var vc := false
+	if o.get("geo") != null:
+		geo = (o.geo as Geo).clone()
+		var bb := geo.aabb()
+		var cc := bb.get_center()
+		if cc.length() > 1e-4:
+			geo.translate(-cc.x, -cc.y, -cc.z)
+			var moved := []
+			for it in items:
+				var q := _q(it.quat)
+				moved.append({"pos": (it.pos as Vector3) + q * cc, "quat": q})
+			items = moved
+		size = bb.size
+		vc = geo.col.size() == geo.pos.size()
+	else:
+		size = T3.v3(o.size)
+		geo = Geo.box(size.x, size.y, size.z)
 	var material = o.get("mat")
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -440,7 +480,7 @@ func addGrid(o: Dictionary) -> Dictionary:
 	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var half := size * 0.5
 	var G := {"inst": inst, "mm": mm, "geo": geo, "material": material, "matName": o.get("matName") if o.get("matName") else "stone",
-		"hp": o.get("hp"), "color": T3.col(o.get("color", 0xffffff)), "items": [], "size": o.size,
+		"hp": o.get("hp"), "color": T3.col(o.get("color", 0xffffff)), "items": [], "size": [size.x, size.y, size.z],
 		"outline": float(o.outline) if o.get("outline") != null else 0.03, "tag": o.get("tag") if o.get("tag") else "grid",
 		"ol": null, "olmm": null, "gi": grids.size()}
 	inst.name = "Grid_" + str(G.tag)
@@ -465,7 +505,7 @@ func addGrid(o: Dictionary) -> Dictionary:
 		T3.add(scene, ol)
 		G.ol = ol; G.olmm = olmm
 	# данные для разрушения — одни на всю сетка
-	var tmp := M3.new(geo, BasicMat.new({"color": G.color}))
+	var tmp := M3.new(geo, Toon.vcToon() if vc else BasicMat.new({"color": G.color}))
 	G.data = prepGeo(tmp)
 	tmp.free()
 	grids.append(G)
@@ -693,7 +733,8 @@ func floorMark(kind: String, p: Vector3, r: float) -> void:
 	var i: int = F.next
 	F.next = (F.next + 1) % 80; F.count = maxi(F.count, i + 1)
 	var b := Basis(UP, randf() * 6.3) * Basis.from_scale(Vector3(r * 2, 1, r * 2))
-	F.mm.set_instance_transform(i, Transform3D(b, Vector3(p.x, 0.012 + i * 0.00002 + (0.002 if kind == "crack" else 0.0), p.z)))
+	var fy := Arena.floorY(p.x, p.z) # помост, ковёр
+	F.mm.set_instance_transform(i, Transform3D(b, Vector3(p.x, fy + 0.012 + i * 0.00002 + (0.002 if kind == "crack" else 0.0), p.z)))
 	F.mm.visible_instance_count = F.count
 
 func chips(B, p: Vector3, n: Vector3, count: float, color = null) -> void:
@@ -712,77 +753,230 @@ func nudge(B, dir: Vector3, s: float) -> void:
 	d.ang += Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * (k * 3)
 
 # ---------- разрушение ----------
+# ---------- разрез и раскол: тяжёлая часть — в фоновом потоке ----------
+## Резка треугольников, нормали, контуры и массивы мешей считаются в WorkerThreadPool.
+## Главный поток только расставляет готовые куски: не дольше SPAWN_BUDGET_MS за кадр (одно задание — всегда),
+## остальное ждёт следующего кадра, чтобы удар по толпе вещей не давал фриза в шлеме.
+## Пока задание считается, объект на месте и неуязвим (B.pending); исчезает в том же кадре, где появляются куски.
+const SPAWN_BUDGET_MS := 2.0
+var jobs := []          # [[task_id, job, meta]] — job читает только поток, meta — только главный поток
+var ready := []         # [[job, meta]] — посчитано, ждёт своей очереди появиться
+var _cancel := {}       # task_id -> true: новая игра началась, пока задание считалось
+var _pendingPieces := 0
+var pumpPeakMs := 0.0   # самый долгий кадр выпуска кусков (для замеров)
+var threaded := true    # false — считать в главном потоке (для сравнения в тестах)
+
 func slice(B, atW: Vector3, nW: Vector3, dirW: Vector3, power: float) -> void:
+	if B.get("pending", false): return
 	var m: Node3D = B.mesh
 	var xf := T3.world_xf(m)
 	var nL := (xf.basis.get_rotation_quaternion().inverse() * nW).normalized()
 	var pL := xf.affine_inverse() * atW
-	var c := nL.dot(pL)
-	var r := splitTris(B.pos, B.col, nL, c, T3.col(B.M.inner))
-	var f = r[0]; var b = r[1]
-	if f == null or b == null:
-		shatter(B, atW, dirW, power); return
-	f.planes = B.planes + [{"n": nL, "c": c, "s": 1}]; b.planes = B.planes + [{"n": nL, "c": c, "s": -1}]
 	if game.fx.has_method("text"): game.fx.text(atW + Vector3(0, 0.3, 0), "Разрез!", {"color": "#ffd0ff", "size": 0.16, "life": 0.6})
-	burst(B, [f, b], atW, dirW, power, nW)
+	_startJob(B, {"kind": "slice", "n": nL, "c": nL.dot(pL), "count": 2}, atW, dirW, power, nW)
 
 func shatter(B, atW: Vector3, dirW: Vector3, power: float) -> void:
+	if B.get("pending", false): return
 	var m: Node3D = B.mesh
 	var impL := T3.world_xf(m).affine_inverse() * atW
 	var big: bool = B.vol > 1
+	# кусков больше от сильного удара и у крупных вещей; под нагрузкой — меньше
 	var n := mini(12 if big else 8, maxi(3, roundi(3 + _cbrt(B.vol / 0.02) * 1.5 + power * 0.3)))
-	# под нагрузкой (много обломков) дробим скромнее, на пределе — мелочь просто рассыпается искрами
-	if shards > MAX_SHARDS: n = mini(n, 3)
-	if shards > MAX_SHARDS * 1.6 and not B.original:
+	var busy := shards + _pendingPieces
+	if busy > MAX_SHARDS: n = mini(n, 3)
+	if busy > MAX_SHARDS * 1.6 and not B.original:
 		chips(B, atW, -dirW, 10, B.M.chip); destroy(B, atW); return
-	var capCol := T3.col(B.M.inner)
-	var pieces := [{"pos": B.pos, "col": B.col, "planes": B.planes}]
-	var guard := 0
-	while pieces.size() < n and guard < n * 4:
-		guard += 1
-		for P in pieces:
-			if not P.has("vol"): P.vol = volOf(bbox(P.pos))
-		pieces.sort_custom(func(x, y): return x.vol > y.vol)
-		var P0: Dictionary = pieces[0]
-		var bb := bbox(P0.pos)
-		var size := _vmax(bb.s)
-		var pt: Vector3 = (bb.c as Vector3).lerp(impL, 0.35) + Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * (size * 0.35)
-		# у высоких объектов режем чаще поперёк
-		var nL := Vector3(randf() - 0.5, (randf() - 0.5) * (3.0 if bb.s.y > size * 0.9 else 1.0), randf() - 0.5).normalized()
-		var c := nL.dot(pt)
-		var r := splitTris(P0.pos, P0.col, nL, c, capCol)
-		var f = r[0]; var b = r[1]
-		if f == null or b == null: continue
-		f.planes = P0.planes + [{"n": nL, "c": c, "s": 1}]; b.planes = P0.planes + [{"n": nL, "c": c, "s": -1}]
-		pieces.remove_at(0); pieces.insert(0, b); pieces.insert(0, f)
-	if pieces.size() < 2:
-		destroy(B, atW); return
-	burst(B, pieces, atW, dirW, power, null)
+	_startJob(B, {"kind": "shatter", "count": n, "impL": impL, "seed": randi()}, atW, dirW, power, null)
 
-# превращаем куски в обломки
+func _startJob(B, op: Dictionary, atW: Vector3, dirW: Vector3, power: float, sliceN) -> void:
+	B["pending"] = true
+	var marks := []
+	for mk in B.marks:
+		if is_instance_valid(mk) and mk.geometry:
+			var mg: Geo = mk.geometry
+			marks.append({"pos": mg.pos, "uv": mg.uv, "off": mk.position, "kind": mk.userData.get("kind", "slash")})
+	var job := {"in": {"pos": B.pos, "col": B.col, "planes": B.planes.duplicate(true), "cap": T3.col(B.M.inner), "marks": marks,
+		"outline": shards + _pendingPieces < MAX_SHARDS * 0.6, "op": op}, "out": null}
+	var meta := {"B": B, "atW": atW, "dirW": dirW, "power": power, "sliceN": sliceN, "n": int(op.count)}
+	_pendingPieces += meta.n
+	if not threaded:
+		_work(job); ready.append([job, meta]); return
+	var tid := WorkerThreadPool.add_task(_work.bind(job), false, "destruct")
+	jobs.append([tid, job, meta])
+
+## В потоке: только свои данные, никаких узлов сцены.
+static func _work(job: Dictionary) -> void:
+	var I: Dictionary = job.in
+	var op: Dictionary = I.op
+	var pieces := []
+	if op.kind == "slice":
+		var r := splitTris(I.pos, I.col, op.n, op.c, I.cap)
+		if r[0] == null or r[1] == null:
+			job.out = {"fallback": true}; return
+		r[0].planes = I.planes + [{"n": op.n, "c": op.c, "s": 1}]
+		r[1].planes = I.planes + [{"n": op.n, "c": op.c, "s": -1}]
+		pieces = [r[0], r[1]]
+	else:
+		var rng := RandomNumberGenerator.new(); rng.seed = op.seed
+		pieces = [{"pos": I.pos, "col": I.col, "planes": I.planes}]
+		var nmax: int = op.count
+		var guard := 0
+		while pieces.size() < nmax and guard < nmax * 4:
+			guard += 1
+			for P in pieces:
+				if not P.has("vol"): P.vol = volOf(bbox(P.pos))
+			pieces.sort_custom(func(x, y): return x.vol > y.vol)
+			var P0: Dictionary = pieces[0]
+			var bb := bbox(P0.pos)
+			var size := _vmax(bb.s)
+			var pt: Vector3 = (bb.c as Vector3).lerp(op.impL, 0.35) + Vector3(rng.randf() - 0.5, rng.randf() - 0.5, rng.randf() - 0.5) * (size * 0.35)
+			# у высоких объектов режем чаще поперёк
+			var nL := Vector3(rng.randf() - 0.5, (rng.randf() - 0.5) * (3.0 if bb.s.y > size * 0.9 else 1.0), rng.randf() - 0.5).normalized()
+			var c := nL.dot(pt)
+			var r := splitTris(P0.pos, P0.col, nL, c, I.cap)
+			if r[0] == null or r[1] == null: continue
+			r[0].planes = P0.planes + [{"n": nL, "c": c, "s": 1}]; r[1].planes = P0.planes + [{"n": nL, "c": c, "s": -1}]
+			pieces.remove_at(0); pieces.insert(0, r[1]); pieces.insert(0, r[0])
+		if pieces.size() < 2:
+			job.out = {"destroy": true}; return
+	var out := []
+	var nb: int = I.planes.size()
+	for P in pieces: out.append(_prepPiece(P, I, nb))
+	job.out = {"pieces": out}
+
+## Кусок: локальные вершины вокруг центра, нормали, массивы меша и контура, рамка, следы на нём.
+static func _prepPiece(P: Dictionary, I: Dictionary, nb: int) -> Dictionary:
+	var bb := bbox(P.pos)
+	var vol := volOf(bb)
+	var lc: Vector3 = bb.c
+	var src: PackedVector3Array = P.pos
+	var n := src.size()
+	var pos := PackedVector3Array(); pos.resize(n)
+	var r2 := 0.0
+	for i in n:
+		var q := src[i] - lc
+		pos[i] = q
+		r2 = maxf(r2, q.length_squared())
+	var geo := Geo.new(); geo.pos = pos; geo.col = P.col
+	geo.compute_normals()
+	var pl := []
+	for q in P.planes: pl.append({"n": q.n, "c": q.c - (q.n as Vector3).dot(lc), "s": q.s})
+	var res := {"pos": pos, "col": P.col, "nrm": geo.nrm, "arr": _arrays(geo), "ol": null, "vol": vol, "lc": lc, "r": sqrt(r2),
+		"bb": {"mn": bb.mn - lc, "mx": bb.mx - lc, "c": Vector3.ZERO, "s": bb.s}, "planes": P.planes, "plLocal": pl, "marks": []}
+	if I.outline and vol > 0.004: res.ol = _arrays(Toon.outlineFor(geo))
+	# следы режутся вместе с объектом и остаются на своих кусках
+	for mk in I.marks:
+		var mp: PackedVector3Array = mk.pos; var muv: PackedVector2Array = mk.uv
+		var has_uv := muv.size() == mp.size()
+		var cpos := PackedVector3Array(); var ccol := PackedColorArray()
+		for i in mp.size():
+			cpos.append(mp[i] + mk.off)
+			ccol.append(Color(muv[i].x, muv[i].y, 0) if has_uv else Color(0, 0, 0))
+		var cur = {"pos": cpos, "col": ccol}
+		for qi in range(nb, P.planes.size()):
+			var q: Dictionary = P.planes[qi]
+			var rr := splitTris(cur.pos, cur.col, q.n, q.c, null, true)
+			cur = rr[0] if q.s > 0 else rr[1]
+			if cur == null: break
+		if cur == null: continue
+		var cp: PackedVector3Array = cur.pos; var cc: PackedColorArray = cur.col
+		var g2 := Geo.new(); g2.pos.resize(cp.size()); g2.uv.resize(cp.size())
+		for i in cp.size():
+			g2.pos[i] = cp[i] - lc; g2.uv[i] = Vector2(cc[i].r, cc[i].g)
+		res.marks.append({"geo": g2, "kind": mk.kind})
+	return res
+
+## Массивы для ArrayMesh (обход Godot), как Geo._fill — но без создания ресурса (можно в потоке)
+static func _arrays(g: Geo) -> Array:
+	var n := g.pos.size()
+	var arr := []; arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = g.pos
+	if g.nrm.size() == n: arr[Mesh.ARRAY_NORMAL] = g.nrm
+	if g.col.size() == n: arr[Mesh.ARRAY_COLOR] = g.col
+	var ix := PackedInt32Array()
+	if g.idx.is_empty():
+		ix.resize(n - n % 3)
+		for i in range(0, n - n % 3, 3):
+			ix[i] = i; ix[i + 1] = i + 2; ix[i + 2] = i + 1
+	else:
+		ix.resize(g.idx.size())
+		for i in range(0, g.idx.size() - 2, 3):
+			ix[i] = g.idx[i]; ix[i + 1] = g.idx[i + 2]; ix[i + 2] = g.idx[i + 1]
+	arr[Mesh.ARRAY_INDEX] = ix
+	return arr
+
+static func _meshGeo(pos: PackedVector3Array, col: PackedColorArray, nrm: PackedVector3Array, arr: Array) -> Geo:
+	var g := Geo.new(); g.pos = pos; g.col = col; g.nrm = nrm
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	g._mesh = am
+	return g
+
+## Главный поток: забрать посчитанные задания и выпустить куски в пределах бюджета кадра
+func _pumpJobs() -> void:
+	var i := 0
+	while i < jobs.size():
+		var tid: int = jobs[i][0]
+		if not WorkerThreadPool.is_task_completed(tid):
+			i += 1; continue
+		WorkerThreadPool.wait_for_task_completion(tid)
+		var J = jobs[i]
+		jobs.remove_at(i)
+		if _cancel.has(tid):
+			_cancel.erase(tid); continue
+		ready.append([J[1], J[2]])
+	var t0 := Time.get_ticks_usec()
+	while not ready.is_empty():
+		var R = ready.pop_front()
+		_finishJob(R[0], R[1])
+		if Time.get_ticks_usec() - t0 > SPAWN_BUDGET_MS * 1000.0: break
+
+## Сразу дождаться и выпустить все задания (тесты, смена сцены)
+func flushJobs() -> void:
+	for J in jobs: WorkerThreadPool.wait_for_task_completion(J[0])
+	for J in jobs:
+		if _cancel.has(J[0]): _cancel.erase(J[0])
+		else: ready.append([J[1], J[2]])
+	jobs.clear()
+	while not ready.is_empty():
+		var R = ready.pop_front()
+		_finishJob(R[0], R[1])
+
+func _finishJob(job: Dictionary, meta: Dictionary) -> int:
+	_pendingPieces = maxi(0, _pendingPieces - int(meta.n))
+	var B: Dictionary = meta.B
+	B.erase("pending")
+	var out = job.out
+	if out == null or B.broken: return 0
+	var m = B.mesh
+	if not is_instance_valid(m) or not m.visible or not m.is_inside_tree(): return 0
+	if B.get("debris") != null and B.debris.dead: return 0
+	if out.get("fallback", false):
+		shatter(B, meta.atW, meta.dirW, meta.power); return 0
+	if out.get("destroy", false):
+		destroy(B, meta.atW); return 0
+	burst(B, out.pieces, meta.atW, meta.dirW, meta.power, meta.sliceN)
+	return out.pieces.size()
+
+# превращаем готовые куски в обломки
 func burst(B, pieces: Array, atW: Vector3, dirW: Vector3, power: float, sliceN) -> void:
 	var g = game
 	var m: Node3D = B.mesh
 	var mxf := T3.world_xf(m)
 	var wq := mxf.basis.get_rotation_quaternion()
-	var marks := []
-	for mk in B.marks:
-		if is_instance_valid(mk) and mk.geometry: marks.append({"geo": mk.geometry, "off": mk.position, "kind": mk.userData.get("kind", "slash")})
 	destroy(B, atW)
-	var made := []
 	for P in pieces:
-		var bb := bbox(P.pos)
-		var vol := volOf(bb)
-		var lc: Vector3 = bb.c
-		var src: PackedVector3Array = P.pos
-		var pos := PackedVector3Array(); pos.resize(src.size())
-		for i in src.size(): pos[i] = src[i] - lc
-		var col: PackedColorArray = P.col.duplicate()
-		var geo := Geo.new()
-		geo.pos = pos; geo.col = col
-		geo.compute_normals()
-		var outline := vol > 0.004 and shards < MAX_SHARDS * 0.6
-		var mesh: M3 = Toon.partMesh(geo, Toon.outlineFor(geo), shardMat(B.mat), minf(0.012, _cbrt(vol) * 0.05)) if outline else M3.new(geo, shardMat(B.mat))
+		var vol: float = P.vol
+		var lc: Vector3 = P.lc
+		var bb: Dictionary = P.bb
+		var geo := _meshGeo(P.pos, P.col, P.nrm, P.arr)
+		var mesh: M3
+		if P.ol != null:
+			var og := Geo.new()
+			og._mesh = ArrayMesh.new(); og._mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, P.ol)
+			mesh = Toon.partMesh(geo, og, shardMat(B.mat), minf(0.012, _cbrt(vol) * 0.05))
+		else:
+			mesh = M3.new(geo, shardMat(B.mat))
 		mesh.position = mxf * lc
 		mesh.quaternion = wq
 		T3.add(g.scene, mesh)
@@ -809,38 +1003,12 @@ func burst(B, pieces: Array, atW: Vector3, dirW: Vector3, power: float, sliceN) 
 		# кусок тоже можно рубить дальше
 		var NB = null
 		if vol > 0.0015 and B.depth < 4 and shards < MAX_SHARDS * 1.3:
-			var pl := []
-			for q in P.planes: pl.append({"n": q.n, "c": q.c - (q.n as Vector3).dot(lc), "s": q.s})
-			NB = add(mesh, {"mat": B.mat, "debris": d, "data": {"pos": pos, "col": col}, "vol": vol, "depth": B.depth + 1, "shard": true, "planes": pl, "hp": maxf(6, B.maxHp * pow(vol / B.vol, 0.66))})
-		if NB != null: NB.immune = now + 0.4
-		made.append({"P": P, "mesh": mesh, "NB": NB, "lc": lc})
-	# следы режутся вместе с объектом и остаются на своих обломках
-	var nb_planes: int = B.planes.size()
-	for mk in marks:
-		var mg: Geo = mk.geo
-		var off: Vector3 = mk.off
-		var pos := PackedVector3Array(); var col := PackedColorArray()
-		var has_uv := mg.uv.size() == mg.pos.size()
-		for i in mg.pos.size():
-			pos.append(mg.pos[i] + off)
-			col.append(Color(mg.uv[i].x, mg.uv[i].y, 0) if has_uv else Color(0, 0, 0))
-		for it in made:
-			if it.NB == null or markCount > 260: continue
-			var cur = {"pos": pos, "col": col}
-			var planes: Array = it.P.planes
-			for qi in range(nb_planes, planes.size()):
-				var q: Dictionary = planes[qi]
-				var r := splitTris(cur.pos, cur.col, q.n, q.c, null, true)
-				cur = r[0] if q.s > 0 else r[1]
-				if cur == null: break
-			if cur == null: continue
-			var lc: Vector3 = it.lc
-			var geo := Geo.new()
-			var cp: PackedVector3Array = cur.pos; var cc: PackedColorArray = cur.col
-			geo.pos.resize(cp.size()); geo.uv.resize(cp.size())
-			for i in cp.size():
-				geo.pos[i] = cp[i] - lc; geo.uv[i] = Vector2(cc[i].r, cc[i].g)
-			attachMark(it.NB, it.mesh, geo, mk.kind)
+			NB = add(mesh, {"mat": B.mat, "debris": d, "data": {"pos": P.pos, "col": P.col, "bb": bb, "r": P.r}, "vol": vol, "depth": B.depth + 1, "shard": true, "planes": P.plLocal, "hp": maxf(6, B.maxHp * pow(vol / B.vol, 0.66))})
+		if NB != null:
+			NB.immune = now + 0.4
+			for mk in P.marks:
+				if markCount > 260: break
+				attachMark(NB, mesh, mk.geo, mk.kind)
 	# чем больше объект — тем сильнее
 	var big: bool = B.vol > 0.5
 	g.fx.particles.burst(atW, 40 if big else 18, B.M.chip, 5.0 if big else 3.5, 0.12, 0.7, {"grav": 8})
@@ -912,6 +1080,10 @@ func drop(F) -> void:
 
 func update(dt: float) -> void:
 	now += dt
+	if not jobs.is_empty() or not ready.is_empty():
+		var t0 := Time.get_ticks_usec()
+		_pumpJobs()
+		pumpPeakMs = maxf(pumpPeakMs, (Time.get_ticks_usec() - t0) / 1000.0)
 	var i := list.size() - 1
 	while i >= 0:
 		if i >= list.size():
@@ -941,6 +1113,12 @@ func update(dt: float) -> void:
 
 # при новой игре всё восстанавливается
 func reset() -> void:
+	for J in jobs:
+		_cancel[J[0]] = true
+		J[2].B.erase("pending")
+	for R in ready: R[1].B.erase("pending")
+	ready.clear()
+	_pendingPieces = 0
 	for B in broken:
 		if is_instance_valid(B.mesh): B.mesh.visible = true
 		if B.get("stub", false): continue

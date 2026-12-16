@@ -5,3 +5,6 @@ build/
 
 # шаблон Android-сборки: создаётся Godot (Проект → Установить шаблон сборки Android)
 /android/
+
+# кэш Python (скрипты Blender в tools/blender)
+__pycache__/

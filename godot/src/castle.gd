@@ -1,5 +1,5 @@
-## Порт castle.js. Замок Повелителя: двери из тронного зала в шесть комнат (покои, казна, кузница,
-## кухня, подвал, зал трофеев), рычаг «Открыть ворота», табло обратного отсчёта и скелет-дворецкий.
+## Порт castle.js. Замок Повелителя: двери из тронного зала в семь комнат (покои, казна, кузница,
+## кухня, подвал, зал трофеев, казармы), рычаг «Открыть ворота», табло обратного отсчёта и скелет-дворецкий.
 ## Комнаты стоят далеко от арены, переход — через двери с коротким затемнением. Всё в комнатах можно
 ## ломать, а мелочи — брать и бросать.
 class_name Castle
@@ -39,6 +39,8 @@ var captives := []
 var intern = null
 var rat = null
 var mrFluffyEaten := false
+var _fogSave = null   # туман зала, пока Повелитель в Казармах
+var barracks := {}     # Казармы: солдаты, гончие, огни
 var _pst := {}   # данные замка у Debris-предметов (в JS — поля d.castle, d.restY, d.wasThrown)
 static var _portalTex: Texture2D = null
 
@@ -222,6 +224,19 @@ static func prop(items: Array, outline := 0.012) -> M3:
 	return Toon.partMesh(geo, Toon.outlineFor(geo), Toon.vcToon(), outline)
 
 static func mesh(geo: Geo, mat: Material, outline := 0.012) -> M3: return Toon.mesh(geo, mat, outline)
+
+## модуль из наборов Blender (HallKit: зал, предметы, казарма) — в группу комнаты, координаты комнаты
+static func kit(R: Dictionary, name: String, pos: Vector3, yaw := 0.0, outline := 0.015) -> M3:
+	var m := HallKit.mesh(name, outline)
+	m.position = pos; m.rotation.y = yaw
+	(R.group as Node3D).add_child(m)
+	return m
+
+## предмет из набора, который можно взять и бросить (для addProp): начало координат — центр габаритов
+static func kitItem(name: String, label: String, mat: String, mass: float, outline := 0.01) -> Dictionary:
+	var m := HallKit.centered(name, outline)
+	var size: Vector3 = HallKit.geo(name).aabb().size
+	return {"mesh": m, "radius": clampf(size.length() * 0.32, 0.07, 0.6), "mass": mass, "label": label, "mat": mat}
 static func toon(color, opts := {}) -> ToonMat: return Toon.toon(color, opts)
 
 ## Шесть граней BoxGeometry отдельными геометриями (в three — один меш с массивом материалов):
@@ -260,17 +275,18 @@ func _init(g) -> void:
 		{"id": "kitchen", "name": "Кухня", "sub": "Брось что-нибудь в котёл — подкрепишься.", "theta": -82.5, "hx": 5.0, "hz": 5.0, "h": 4.4, "light": 0xffc080, "wall": bricks("#1c1812", 35), "floor": planks, "build": buildKitchen},
 		{"id": "cellar", "name": "Подвал", "sub": "Темницы, бочки и кое-кто ещё.", "theta": 127.5, "hx": 6.0, "hz": 5.0, "h": 3.2, "light": 0x80ffb8, "wall": bricks("#121614", 150), "floor": flagstones, "build": buildCellar},
 		{"id": "trophy", "name": "Зал трофеев", "sub": "Летопись правления и память о павших (не наших).", "theta": -142.5, "hx": 6.0, "hz": 5.0, "h": 4.6, "light": 0xb880ff, "wall": bricks("#1a1424", 270), "floor": flagstones, "build": buildTrophy},
+		{"id": "barracks", "name": "Казармы", "sub": "Легион тренируется. Стол войны — на балконе.", "hx": 24.0, "hz": 24.0, "h": 40.0, "light": 0xffb878, "custom": true, "cx": 0.0, "cz": 650.0, "build": buildBarracks},
 	]
 	var ROOMS = _const("Arena", "ROOMS", null)
 	for i in defs.size():
 		var d: Dictionary = defs[i]
 		var R := d.duplicate()
-		R["i"] = i; R["cx"] = -150.0 + i * 60; R["cz"] = 250.0; R["solids"] = []
+		R["i"] = i; R["cx"] = d.get("cx", -150.0 + i * 60); R["cz"] = d.get("cz", 250.0); R["solids"] = []
 		var grp := G3.new("room_" + d.id)
 		R["group"] = grp
 		grp.position = Vector3(R.cx, 0, R.cz); grp.visible = false
 		T3.add(scene, grp)
-		shell(R)
+		if not d.get("custom", false): shell(R)
 		(d.build as Callable).call(R)
 		if ROOMS is Array: ROOMS.append(R)
 		rooms.append(R)
@@ -345,6 +361,10 @@ func solid(R: Dictionary, x: float, z: float, hx: float, hz: float, meshRef = nu
 func pushOut(p: Vector3, r: float) -> Vector3:
 	var R = regionAt(p.x, p.z)
 	if R == null: return p
+	if R.has("yard"):
+		var Y: Dictionary = R.yard
+		p.x = clampf(p.x, R.cx - Y.bx + r, R.cx + Y.bx - r)
+		p.z = clampf(p.z, R.cz + Y.rail + r, R.cz + Y.bz1 - r)
 	for s in R.solids:
 		var sm = s.mesh
 		if sm != null:
@@ -398,10 +418,12 @@ func spawnProps() -> void:
 # ===== двери из тронного зала =====
 func arenaDoor(R: Dictionary) -> void:
 	var g = game
-	var th: float = R.theta * PI / 180.0
-	var r := 11.75
+	# дверь в стене бокового нефа (Arena.DOORS): сторона и пролёт; th — куда смотрит вошедший в зал
+	var dd: Array = Arena.DOORS[R.id]
+	var sd: float = float(dd[0]); var dz: float = float(dd[1])
+	var th: float = sd * PI / 2
 	var grp := G3.new("door_" + R.id)
-	grp.position = Vector3(sin(th) * r, 0, cos(th) * r); grp.rotation.y = th + PI
+	grp.position = Vector3(sd * (Arena.AISLE_X - 0.05), 0, dz); grp.rotation.y = th + PI
 	var stone := toon(0x5a4a70); var wood := toon(0x4a2c18); var iron := toon(0x2a2430)
 	for sx in [-1, 1]:
 		var p := mesh(Geo.box(0.45, 3.4, 0.5), stone, 0.03); p.position = Vector3(sx * 1.2, 1.7, 0); grp.add_child(p)
@@ -418,7 +440,7 @@ func arenaDoor(R: Dictionary) -> void:
 	var plaque := makeSign(R.name, "", 1.6, 0.42, "dark", {"titleSize": 70}); plaque.position = Vector3(0, 4.15, 0.3); grp.add_child(plaque)
 	var seal := makeSign("Заперто", "идёт бой", 1.1, 0.6, "stone"); seal.position = Vector3(0, 1.7, 0.2); seal.visible = false; grp.add_child(seal)
 	T3.add(g.scene, grp)
-	var D := {"R": R, "grp": grp, "leaves": leaves, "seal": seal, "open": 0.0, "th": th, "trig": Vector3(sin(th) * 10.7, 0, cos(th) * 10.7), "back": Vector3(sin(th) * 9.3, 0, cos(th) * 9.3)}
+	var D := {"R": R, "grp": grp, "leaves": leaves, "seal": seal, "open": 0.0, "th": th, "trig": Vector3(sd * (Arena.AISLE_X - 1.1), 0, dz), "back": Vector3(sd * (Arena.AISLE_X - 2.5), 0, dz)}
 	R["door"] = D; doors.append(D)
 
 # ===== рычаг и табло ворот =====
@@ -438,7 +460,7 @@ func buildLever() -> void:
 
 func buildGateSign() -> void:
 	var s := makeSign("Ворота", "", 4.2, 1.0, "dark", {"titleSize": 120, "size": 70, "live": true})
-	s.position = Vector3(0, 9.0, -12.0)
+	s.position = Vector3(0, 9.9, Arena.Z_GATE + 0.9) # над стрельчатой аркой ворот, между пинаклями
 	T3.add(game.scene, s)
 	gateSign = s
 
@@ -464,8 +486,8 @@ func buildButler() -> void:
 	var g = game
 	var ch = buildCharacter("skeleton", 0, {"model": "skel_minion"})
 	if ch == null: ch = buildCharacter("warrior", 0, {"model": "proc"})
-	var home := Vector3(2.7, 0, 6.4)
-	butler = {"ch": ch, "t": 0.0, "say": 6.0, "home": home, "hide": Vector3(2.4, 0, 10.3), "pos": home, "hitCd": 0.0, "walk": 0.0}
+	var home := Vector3(3.4, 0, 5.4)
+	butler = {"ch": ch, "t": 0.0, "say": 6.0, "home": home, "hide": Vector3(8.9, 0, 7.5), "pos": home, "hitCd": 0.0, "walk": 0.0}
 	if ch == null: return
 	_hideWeapons(ch)
 	var root := _root(ch)
@@ -515,9 +537,14 @@ func buildBedroom(R: Dictionary) -> void:
 	var ws := makeSign("Гардероб", "12 одинаковых чёрных плащей. И один розовый — подарок, не спрашивай.", 1.0, 0.8, "paper", {"size": 30})
 	ws.position = Vector3(3.53, 1.6, -3.4); ws.rotation.y = -PI / 2; g.add_child(ws)
 	# зеркало
-	var mirror := makeSign("Свет мой зеркальце...", "...ты прекрасен. Ужасающе прекрасен. Рога сегодня особенно блестят.", 1.2, 1.9, "glass", {"size": 42, "titleSize": 48})
-	mirror.position = Vector3(-4.93, 1.8, 1.4); mirror.rotation.y = PI / 2; g.add_child(mirror)
-	var mf := mesh(Geo.box(0.08, 2.1, 1.4), toon(0x8a6a20), 0.01); mf.position = Vector3(-4.98, 1.8, 1.4); g.add_child(mf)
+	var mirror := kit(R, "prop_mirror", Vector3(-4.86, 1.95, 1.4), -PI / 2, 0.02)
+	breakable(R, mirror, "crystal", 60)
+	var mcap := makeSign("Зеркало одержимости", "Свет мой зеркальце... — ...ты прекрасен. Ужасающе. Рога сегодня особенно блестят.", 1.1, 0.42, "paper", {"size": 28})
+	mcap.position = Vector3(-4.93, 0.62, 1.4); mcap.rotation.y = PI / 2; g.add_child(mcap)
+	var hs := kit(R, "prop_helm_stand", Vector3(3.9, 0, 2.3), -0.6)
+	var helm := kit(R, "prop_helm", Vector3(3.9, 1.47, 2.3), -0.6 + PI, 0.012)
+	breakable(R, hs, "wood", 70, {"falls": [{"mesh": helm, "mat": "metal", "groundY": 0.18}]}); breakable(R, helm, "metal", 90)
+	solid(R, 3.9, 2.3, 0.3, 0.3, hs)
 	# список дел и календарь
 	var todo := makeSign("Дела на сегодня", "1. Захватить мир\n2. Купить новые тапки (эти съела крыса)\n3. Покормить крысу\n4. Разобраться с пророчеством — перенесено на завтра\n5. Улыбаться героям перед боем", 1.3, 1.3, "paper", {"size": 30, "left": true})
 	todo.position = Vector3(4.93, 1.8, 0.6); todo.rotation.y = -PI / 2; g.add_child(todo)
@@ -543,11 +570,15 @@ func buildTreasury(R: Dictionary) -> void:
 		breakable(R, pile, "metal", 90); solid(R, x, z, 0.8 * s, 0.8 * s, pile)
 	# стол и бумаги
 	var desk := mesh(Geo.box(2.4, 0.9, 1.0), toon(0x3a2216), 0.02); desk.position = Vector3(0, 0.45, -3.7); g.add_child(desk)
-	breakable(R, desk, "wood", 160); solid(R, 0, -3.7, 1.25, 0.55, desk)
+	solid(R, 0, -3.7, 1.25, 0.55, desk)
 	for i in 5:
 		var p := M3.new(Geo.plane(0.3, 0.4), toon(0xe8dcc0)); p.rotation = Vector3(-PI / 2, 0, (randf() - 0.5) * 0.8); p.position = Vector3(-0.8 + i * 0.4, 0.91, -3.7 + (randf() - 0.5) * 0.3); g.add_child(p)
-	var ink := mesh(Geo.cylinder(0.06, 0.07, 0.1, 8), toon(0x101018), 0.01); ink.position = Vector3(0.95, 0.95, -3.5); g.add_child(ink)
-	var quill := mesh(Geo.cone(0.02, 0.4, 5), toon(0xf0f0ff), 0); quill.position = Vector3(0.95, 1.12, -3.5); quill.rotation.z = 0.4; g.add_child(quill)
+	var ink := kit(R, "prop_quill_ink", Vector3(0.95, 0.9, -3.5), 0.4, 0.008)
+	var ledger := kit(R, "prop_ledger", Vector3(0.1, 0.9, -3.45), 0.15 + PI, 0.01)
+	var pouch := kit(R, "prop_pouch", Vector3(-0.85, 0.9, -3.4), 0.5 + PI, 0.01)
+	breakable(R, ledger, "wood", 40); breakable(R, ink, "crystal", 20); breakable(R, pouch, "wood", 40)
+	var deskB = breakable(R, desk, "wood", 160)   # стол ломается — вещи падают
+	if deskB != null: deskB.falls = [{"mesh": ledger, "mat": "wood", "groundY": 0.07}, {"mesh": ink, "mat": "crystal", "groundY": 0.06}, {"mesh": pouch, "mat": "wood", "groundY": 0.1}]
 	var bill := makeSign("Счёт", "Гильдия строителей. Ремонт ворот: 3-й раз за месяц. 500 золотых. Просим героев выбивать ворота аккуратнее.", 1.1, 0.95, "paper", {"size": 28})
 	bill.position = Vector3(-1.3, 2.1, -4.93); g.add_child(bill)
 	var comp := makeSign("Жалоба", "От Гильдии авантюристов: «В вашем подземелье слишком много подземелья и слишком мало выживших».", 1.1, 0.95, "paper", {"size": 28})
@@ -584,7 +615,7 @@ func buildTreasury(R: Dictionary) -> void:
 	var cush := mesh(Geo.box(0.6, 0.18, 0.6), toon(0x8a1a3a), 0.015); cush.position = Vector3(-1.8, 0.95, 1.8); g.add_child(cush)
 	var stand := mesh(Geo.cylinder(0.18, 0.25, 0.86, 8), toon(0x4a3a5a), 0.015); stand.position = Vector3(-1.8, 0.43, 1.8); g.add_child(stand)
 	breakable(R, stand, "stone", 80, {"falls": [{"mesh": cush, "mat": "wood", "groundY": 0.1}]}); solid(R, -1.8, 1.8, 0.3, 0.3, stand)
-	addProp(R, func(): return {"mesh": prop([{"g": Geo.cylinder(0.17, 0.15, 0.1, 12, 1, true), "c": 0xffc830}, {"g": Geo.cone(0.04, 0.12, 4), "c": 0xffd040, "p": [0.15, 0.1, 0]}, {"g": Geo.cone(0.04, 0.12, 4), "c": 0xffd040, "p": [-0.15, 0.1, 0]}, {"g": Geo.cone(0.04, 0.12, 4), "c": 0xffd040, "p": [0, 0.1, 0.15]}, {"g": Geo.cone(0.04, 0.12, 4), "c": 0xffd040, "p": [0, 0.1, -0.15]}, {"g": Geo.octa(0.04), "c": 0xc040ff, "p": [0, 0.03, 0.16]}], 0.008), "radius": 0.18, "mass": 0.8, "label": "Корона (запасная)", "mat": "metal"}, -1.8, 1.8, {"y": 1.1, "hp": 999})
+	addProp(R, func(): return kitItem("prop_crown", "Корона (запасная)", "metal", 0.8), -1.8, 1.8, {"y": 1.1, "hp": 999})
 	var cs := makeSign("", "Корона (запасная). Основную украл герой. Опять.", 0.9, 0.3, "gold", {"size": 34}); cs.position = Vector3(-1.8, 0.5, 2.14); g.add_child(cs)
 	# мешки с золотом можно швырять
 	for xz in [[1.6, 2.4], [2.3, 2.8], [-3.0, 3.0]]:
@@ -611,10 +642,11 @@ func buildForge(R: Dictionary) -> void:
 	var fs := makeSign("Горн", "Подержи клинок в огне — закалишь: урон ×1.5 до конца следующей волны.", 1.4, 0.7, "wood", {"size": 30})
 	fs.position = Vector3(-1.8, 2.2, -4.93); g.add_child(fs)
 	# наковальня
-	var anvil := prop([{"g": Geo.box(0.4, 0.5, 0.3), "c": 0x3a3a44, "p": [0, 0.25, 0]}, {"g": Geo.box(0.9, 0.22, 0.36), "c": 0x4a4a56, "p": [0, 0.61, 0]}, {"g": Geo.cone(0.14, 0.35, 8), "c": 0x4a4a56, "p": [0.6, 0.61, 0], "r": [0, 0, -PI / 2]}], 0.02)
-	anvil.position = Vector3(-0.6, 0, -2.4); g.add_child(anvil); breakable(R, anvil, "metal", 220); solid(R, -0.6, -2.4, 0.5, 0.25, anvil)
-	var hammer := prop([{"g": Geo.cylinder(0.02, 0.02, 0.4, 6), "c": 0x5a3a20}, {"g": Geo.box(0.15, 0.08, 0.08), "c": 0x6a6a78, "p": [0, 0.2, 0]}], 0.008)
-	hammer.position = Vector3(-0.4, 0.76, -2.4); hammer.rotation.z = PI / 2; g.add_child(hammer)
+	var anvil := kit(R, "prop_anvil", Vector3(-0.6, 0, -2.4), PI, 0.02)
+	var hammer := kit(R, "prop_forge_hammer", Vector3(-0.55, 0.78, -2.32), 0.35, 0.01)
+	var tongs := kit(R, "prop_tongs", Vector3(-0.75, 0.735, -2.5), -0.25, 0.008)
+	breakable(R, anvil, "metal", 220, {"falls": [{"mesh": hammer, "mat": "metal", "groundY": 0.1}, {"mesh": tongs, "mat": "metal", "groundY": 0.05}]})
+	solid(R, -0.6, -2.4, 0.5, 0.25, anvil)
 	# точильный круг
 	var gs := G3.new(); gs.position = Vector3(1.8, 0, -4.0); g.add_child(gs)
 	var gbase := mesh(Geo.box(0.9, 0.7, 0.5), toon(0x4a2c18), 0.02); gbase.position.y = 0.35; gs.add_child(gbase)
@@ -729,6 +761,27 @@ func buildCellar(R: Dictionary) -> void:
 	addProp(R, func(): return _goreItem("barrel", "wood"), 4.6, -1.8)
 	addProp(R, func(): return _goreItem("crate", "wood"), 3.8, -1.2)
 	addProp(R, func(): return _goreItem("rock", "stone"), -4.8, 1.8)
+	# котёл извлечения душ с перегонной колбой
+	var cru := kit(R, "prop_crucible", Vector3(-3.0, 0, 2.3), 0.0, 0.02)
+	breakable(R, cru, "metal", 300); solid(R, -3.0, 2.3, 0.65, 0.65, cru)
+	for fl in [["prop_flask_0", -1.9, 2.9], ["prop_flask_1", -1.65, 3.1]]:
+		var fn: String = fl[0]
+		addProp(R, func(): return kitItem(fn, "Зелье", "crystal", 0.4), fl[1], fl[2], {"hp": 15})
+	var csub := makeSign("", "Котёл душ. Не пробовать. Особенно фиолетовое.", 1.0, 0.3, "paper", {"size": 32})
+	csub.rotation.x = -PI / 2; csub.position = Vector3(-3.0, 0.02, 3.3); g.add_child(csub)
+	# подвесная клетка
+	var cage := kit(R, "prop_cage", Vector3(4.4, 0, 2.0), 0.4, 0.015)
+	breakable(R, cage, "metal", 160); solid(R, 4.4, 2.0, 0.62, 0.62, cage)
+	# колесо дознания
+	var wf := kit(R, "prop_wheel_frame", Vector3(5.2, 0, 0.2), 0.0, 0.015)
+	var wd := kit(R, "prop_rack_disc", Vector3(5.2, 1.18, 0.2), 0.0, 0.015)
+	breakable(R, wf, "wood", 120, {"falls": [{"mesh": wd, "mat": "metal", "groundY": 0.8}]}); breakable(R, wd, "metal", 110)
+	solid(R, 5.2, 0.2, 0.3, 0.6, wf)
+	# жаровня с углями — в ней раскалённое клеймо, рядом ключи от камер
+	var cb := kit(R, "prop_coal_brazier", Vector3(-0.9, 0, -1.3), 0.0, 0.012)
+	breakable(R, cb, "metal", 80); solid(R, -0.9, -1.3, 0.4, 0.4, cb)
+	addProp(R, func(): return kitItem("prop_branding_iron", "Клеймо покорности", "metal", 1.2), -0.75, -1.3, {"y": 0.74, "rot": 0.3, "hp": 999})
+	addProp(R, func(): return kitItem("prop_keys", "Ключи от камер", "metal", 0.3), 0.1, -1.6, {"hp": 999})
 	# прикованный скелет-стажёр
 	var sk = buildCharacter("skeleton", 0, {"model": "skel_minion"})
 	if sk != null:
@@ -807,12 +860,22 @@ func buildTrophy(R: Dictionary) -> void:
 	# летопись правления
 	chronSign = makeSign("Летопись правления", "", 1.8, 1.6, "stone", {"size": 34, "left": true, "titleSize": 54, "live": true})
 	chronSign.position = Vector3(-2.4, 2.2, -4.93); g.add_child(chronSign)
+	# проклятый двуручник Владыки — воткнут в камень
+	var sst := kit(R, "prop_sword_stone", Vector3(-2.6, 0, 1.6), 0.3, 0.02)
+	var gsw := kit(R, "prop_greatsword", Vector3(-2.6, 0.3, 1.6), 0.6, 0.012)
+	breakable(R, gsw, "metal", 400); breakable(R, sst, "stone", 260, {"falls": [{"mesh": gsw, "mat": "metal", "groundY": 0.05}]})
+	solid(R, -2.6, 1.6, 0.45, 0.45, sst)
+	var gss := makeSign("Клинок Владыки", "Проклят. Вытащить нельзя — пробовали трое героев. Теперь они в летописи.", 1.2, 0.36, "gold", {"size": 30})
+	gss.rotation.x = -PI / 2; gss.position = Vector3(-2.6, 0.02, 2.45); g.add_child(gss)
 	R["flames"] = [Vector3(R.cx - 5.8, 3.4, R.cz + 1.8), Vector3(R.cx + 5.8, 3.4, R.cz + 1.8)]
 
 # ===== партия =====
 func reset() -> void:
+	if room != null and room.has("yard"): _restoreSky()
 	room = null; fading = null; armed = true; since = 9
-	for R in rooms: R.group.visible = false
+	for R in rooms:
+		R.group.visible = false
+		if R.has("abs"): R.abs.visible = false
 	light.intensity = 0
 	spawnProps()
 	for C in captives:
@@ -889,8 +952,16 @@ func enterRoom(R: Dictionary) -> void:
 	var g = game
 	teleport(R.entry, 0)
 	room = R
-	for X in rooms: X.group.visible = X == R
+	for X in rooms:
+		X.group.visible = X == R
+		if X.has("abs"): X.abs.visible = X == R
 	light.setColor(R.light); light.intensity = 26; light.position = Vector3(R.cx, R.h - 0.7, R.cz)
+	if R.has("yard"):
+		# под открытым небом: свет над балконом, дальний туман грозового неба, камера видит дальше
+		light.intensity = 16; light.position = Vector3(R.cx, 4.5, R.cz + 15.0)
+		_fogSave = Lights.cur_fog.duplicate()
+		Lights.fog(0x3a3448, 30, 330)
+		g.camera.far = 200
 	g.hud.title(R.name, R.sub, 2.6)
 	if R.id == "cellar": ensureRat()
 	redrawBoards()
@@ -900,8 +971,11 @@ func leaveRoom() -> void:
 	var R: Dictionary = room
 	teleport(R.door.back, R.door.th)
 	room = null
-	for X in rooms: X.group.visible = false
+	for X in rooms:
+		X.group.visible = false
+		if X.has("abs"): X.abs.visible = false
 	light.intensity = 0
+	if R.has("yard"): _restoreSky()
 	if g.state == "home" and g.gateT <= 0: g.hud.title("Герои у ворот!", "Ворота открываются", 2)
 
 func ensureRat() -> void:
@@ -987,6 +1061,7 @@ func update(dt: float, rdt: float) -> void:
 	if room != null and room.get("portal") != null: room.portal.material.opacity = 0.75 + sin(g.time * 3) * 0.15
 
 	updateButler(dt, cam)
+	if room != null and room.has("yard"): updateBarracks(dt)
 	updateRoomLife(dt, cam)
 	updateTemper(dt, cam)
 	updateProps(dt)
@@ -1191,3 +1266,227 @@ func updateProps(_dt: float) -> void:
 static func fmt(t: float) -> String:
 	var n := int(maxf(0, ceilf(t)))
 	return "%d:%02d" % [n / 60, n % 60]
+
+# ===== Казармы (референс «казарма»): балкон Владыки над плацем =====
+## Модели — tools/blender/barracks.py (bk_*). Координаты комнаты: балкон на y = 0 (z 12.6…17), плац ниже, y = BK_Y.
+## Повелитель ходит только по балкону; всё на плацу ломается магией и брошенными вещами.
+## Строи солдат — «снимки» поз персонажей в MultiMesh (2 вызова отрисовки на строй), живые — только спарринги.
+const BK_Y := -5.5
+
+func buildBarracks(R: Dictionary) -> void:
+	var g: G3 = R.group
+	R["yard"] = {"y": BK_Y, "bx": 9.0, "bz0": 12.6, "rail": 12.85, "railH": 1.15, "bz1": 17.0, "x0": -10.4, "x1": 16.9, "z0": -18.8, "z1": 12.5}
+	# мультимеши разрушения — в мировых координатах, прячутся вместе с комнатой
+	var absG := G3.new("room_barracks_abs"); absG.visible = false
+	T3.add(game.scene, absG); R["abs"] = absG
+	var o := Vector3(R.cx, 0, R.cz)
+	barracks = {"R": R, "actors": [], "hounds": [], "fires": [], "crowds": [], "t": 0.0}
+	# небо, горы, земля, весь камень замка одним мешем
+	for n in ["bk_sky", "bk_cliffs", "bk_ground"]: kit(R, n, Vector3.ZERO, 0.0, 0.0)
+	kit(R, "bk_castle", Vector3.ZERO, 0.0, 0.025)
+	var towers := [Vector3(17.5, BK_Y, -19.5), Vector3(17.8, BK_Y, -1.5), Vector3(-12.6, BK_Y, -20.6)]
+	var txf := []
+	for p in towers: txf.append(Transform3D(Basis(), p))
+	HallKit.multi(g, "bk_round_tower", txf, 0.025)
+	for t in [[Vector3(-9.2, BK_Y + 8.2, -20.0), PI / 2], [Vector3(12.0, BK_Y + 8.2, -20.0), PI / 2], [Vector3(18.0, BK_Y + 6.7, -8.0), 0.0]]:
+		breakable(R, kit(R, "bk_trebuchet", t[0], t[1], 0.015), "wood", 220)
+
+	# балкон: шипастая ограда (5 звеньев), стойка с оружием, рог войны на тумбе, стол войны (court.gd)
+	var rail := []
+	for i in 5: rail.append([Vector3(-8.3 + 3.32 * (i + 0.5), 0, 12.85), 0.0])
+	_bkGrid(R, "bk_railing", "metal", 140, 0.012, rail)
+	_bkGrid(R, "bk_rack_weapons", "wood", 60, 0.012, [[Vector3(-8.3, 0, 14.8), 0.0], [Vector3(-9.6, BK_Y, 9.4), 0.0]])
+	solid(R, -8.3, 14.8, 0.3, 1.0)
+	var ped := kit(R, "prop_pedestal", Vector3(-5.8, 0, 15.9), 0.0, 0.015)
+	breakable(R, ped, "stone", 90); solid(R, -5.8, 15.9, 0.35, 0.35, ped)
+	addProp(R, func(): return kitItem("prop_war_horn", "Рог войны", "wood", 1.4), -5.8, 15.9, {"y": 1.13, "rot": 0.4, "hp": 999})
+	solid(R, Court.TABLE_POS.x, Court.TABLE_POS.z, 1.6, 1.6)
+	# арка назад в тронный зал
+	var back := mesh(Geo.box(2.6, 3.8, 0.1), toon(0x0c0810), 0); back.position = Vector3(0, 1.9, 17.55); g.add_child(back)
+	var portal := portalMesh(2.3, 3.5); portal.position = Vector3(0, 1.75, 17.3); portal.rotation.y = PI; g.add_child(portal)
+	R["portal"] = portal
+	var s := makeSign("Тронный зал", "подойди к арке", 1.4, 0.45, "dark"); s.position = Vector3(0, 4.25, 16.9); s.rotation.y = PI; g.add_child(s)
+	R["exit"] = Vector3(R.cx, 0, R.cz + 16.55)
+	R["entry"] = Vector3(R.cx, 0, R.cz + 14.3)
+	var bs := makeSign("Казармы", "Легион Владыки. Подъём — по крику, отбой — по трупам.", 3.0, 0.9, "wood", {"titleSize": 70, "size": 26})
+	bs.position = Vector3(-8.65, BK_Y + 4.3, -1.5); bs.rotation.y = PI / 2; g.add_child(bs)
+
+	# плац слева: мишени к балкону, чучела, стойки
+	_bkGrid(R, "bk_target", "wood", 40, 0.012, [[Vector3(-8.2, BK_Y, 4.2), -PI / 2 + 0.2], [Vector3(-6.4, BK_Y, 4.8), -PI / 2], [Vector3(-4.6, BK_Y, 5.2), -PI / 2 - 0.2]])
+	_bkGrid(R, "bk_dummy", "wood", 50, 0.012, [[Vector3(-7.4, BK_Y, 8.0), PI], [Vector3(-5.4, BK_Y, 8.6), PI + 0.3]])
+	_bkGrid(R, "bk_rack_spears", "wood", 60, 0.012, [[Vector3(-3.0, BK_Y, 10.0), PI / 2], [Vector3(-9.6, BK_Y, 1.4), 0.0]])
+	# у ворот: рогатки, шатёр интенданта
+	_bkGrid(R, "bk_barricade", "wood", 50, 0.012, [[Vector3(-5.0, BK_Y, -15.5), 0.2], [Vector3(5.5, BK_Y, -15.5), -0.2]])
+	breakable(R, kit(R, "bk_canopy", Vector3(-5.5, BK_Y, -12.0), 0.3, 0.015), "wood", 90)
+	# справа: кузня легиона, котёл, навесы, поленница, псарня за оградой
+	breakable(R, kit(R, "bk_forge", Vector3(7.2, BK_Y, -9.0), PI, 0.02), "stone", 300)
+	breakable(R, kit(R, "bk_cauldron_fire", Vector3(11.0, BK_Y, -2.0), 0.0, 0.012), "metal", 120)
+	for st in [Vector3(15.4, BK_Y, -7.6), Vector3(15.4, BK_Y, -13.2)]: breakable(R, kit(R, "bk_stall", st, 0.0, 0.015), "wood", 160)
+	breakable(R, kit(R, "bk_woodpile", Vector3(10.0, BK_Y, -18.0), PI / 2, 0.012), "wood", 80)
+	var fence := []
+	for k in 5: fence.append([Vector3(7.0, BK_Y, 1.6 + 2.0 * k), PI / 2])
+	_bkGrid(R, "bk_fence", "metal", 70, 0.01, fence)
+	var cages := [Vector3(9.8, BK_Y, 7.4), Vector3(13.0, BK_Y, 7.6), Vector3(15.9, BK_Y, 6.4)]
+	var cl := []
+	for c in cages: cl.append([c, 0.0])
+	_bkGrid(R, "bk_kennel_cage", "metal", 110, 0.01, cl)
+	# костры
+	var pits := [Vector3(1.6, BK_Y, 10.4), Vector3(-3.6, BK_Y, -4.0), Vector3(4.5, BK_Y, -13.0)]
+	var pxf := []
+	for p in pits: pxf.append(Transform3D(Basis(), o + p))
+	if HallKit.has("bk_firepit"): HallKit.multi(absG, "bk_firepit", pxf, 0.012)
+	for p in pits: barracks.fires.append(o + p + Vector3(0, 0.45, 0))
+	barracks.fires.append(o + Vector3(11.0, BK_Y + 0.35, -2.0))
+	barracks.fires.append(o + Vector3(7.2, BK_Y + 1.15, -9.0))
+	for p in [towers[0], towers[1]]: barracks.fires.append(o + p + Vector3(0, 13.9, 0))
+	# следы на неразрушаемом: стены лоджии, задняя стена балкона, фасад казарм, фасад под балконом, стены двора
+	for b in [[Vector3(-9.3, 3.2, 14.8), Vector3(0.6, 6.6, 4.4)], [Vector3(9.3, 3.2, 14.8), Vector3(0.6, 6.6, 4.4)], [Vector3(0, 3.2, 17.2), Vector3(18.0, 6.6, 0.4)],
+			[Vector3(-10.7, BK_Y + 5.1, -3.2), Vector3(0.4, 10.2, 31.6)], [Vector3(3.2, BK_Y + 2.6, 12.9), Vector3(27.4, 5.2, 0.4)],
+			[Vector3(17.2, BK_Y + 3.25, -3.6), Vector3(0.4, 6.5, 32.4)], [Vector3(2.0, BK_Y + 4.0, -19.1), Vector3(33.0, 8.0, 0.4)]]:
+		var px := HallKit.proxy(g, Transform3D(Basis(), b[0]), b[1])
+		breakable(R, px, "stone", 1e9, {"box": true, "fixed": true})
+
+	# легион: строй орков салютует Владыке, шеренга скелетов, лучники у мишеней, гоблины у котла
+	var orcA := []; var orcB := []
+	for r in 3:
+		for c in 4:
+			var xf := Transform3D(Basis(Vector3.UP, randf_range(-0.08, 0.08)).scaled(Vector3.ONE * 0.95), Vector3(-2.0 + c * 1.6 + (0.35 if r % 2 else 0.0), BK_Y, -7.2 + r * 1.55))
+			(orcA if c % 2 == 0 else orcB).append(xf)
+	_bkCrowd(R, "warrior", "barb_a", "orc", orcA, 1.3, 0.0, "melee")
+	_bkCrowd(R, "warrior", "barb_b", "orc", orcB, 1.3, 0.0, "melee")
+	var sk := []
+	for r in 2:
+		for c in 4: sk.append(Transform3D(Basis().scaled(Vector3.ONE * 0.86), Vector3(-2.0 + c * 1.4, BK_Y, -13.2 + r * 1.4)))
+	_bkCrowd(R, "skeleton", "skel_warrior", null, sk, 1.6, 0.5, "melee", 0.0)   # дальние — без контура (экономия на Quest)
+	var ar := []
+	for p in [Vector3(-7.6, BK_Y, -0.8), Vector3(-5.8, BK_Y, -1.1), Vector3(-4.0, BK_Y, -1.3)]: ar.append(Transform3D(Basis().scaled(Vector3.ONE * 0.86), p))
+	_bkCrowd(R, "skelarcher", "skel_rogue", null, ar, 2.2, 0.2, "bow", 0.0)
+	var gb := []
+	for k in 3:
+		var a := 0.6 + k * 2.1
+		var p := Vector3(11.0 + sin(a) * 1.25, BK_Y, -2.0 + cos(a) * 1.25)
+		gb.append(Transform3D(Basis(Vector3.UP, a + PI).scaled(Vector3.ONE * 0.66), p))
+	_bkCrowd(R, "warrior", "rogue_h", "orc", gb, 0.9, 0.3, "melee")
+	# живые: орк против скелета, гоблины, орк у чучела
+	_bkActor("warrior", "barb_a", "orc", 0.95, Vector3(-1.2, BK_Y, 3.4), PI / 2, "spar", 0.0)
+	_bkActor("skeleton", "skel_warrior", null, 0.86, Vector3(0.5, BK_Y, 3.4), -PI / 2, "spar", 0.5)
+	_bkActor("warrior", "rogue_h", "orc", 0.66, Vector3(3.0, BK_Y, 7.4), PI / 2, "spar", 0.25)
+	_bkActor("warrior", "rogue_h", "orc", 0.66, Vector3(4.2, BK_Y, 7.4), -PI / 2, "spar", 0.75)
+	_bkActor("warrior", "barb_b", "orc", 0.95, Vector3(-7.4, BK_Y, 9.3), PI, "dummy", 0.2)
+	# адские гончие: две в клетках, одна ходит по псарне
+	var Cr = _cls("Creatures")
+	if Cr != null and Cr.hasCreature("wolf"):
+		for c in [[cages[0], 0.55, 0.0], [cages[2], 0.55, 0.0], [Vector3(11.6, BK_Y, 3.4), 2.6, 1.0]]:
+			var ch = Cr.buildCreature("wolf", 1.7)
+			if ch == null: continue
+			var root := _root(ch)
+			root.scale = Vector3.ONE * 0.85; root.position = c[0]
+			g.add_child(root)
+			barracks.hounds.append({"ch": ch, "c": c[0], "amp": c[1], "t": randf() * 6 + c[2] * 2})
+
+## повторяющиеся вещи — одна сетка (мультимеш); удар «будит» экземпляр, и он ломается как обычный
+func _bkGrid(R: Dictionary, name: String, mat: String, hp: float, outline: float, items: Array) -> void:
+	if not HallKit.has(name): return
+	var o := Vector3(R.cx, 0, R.cz)
+	var list := []
+	for it in items: list.append({"pos": o + (it[0] as Vector3), "quat": Quaternion(Vector3.UP, float(it[1]))})
+	game.destruct.addGrid({"tag": name, "items": list, "geo": HallKit.geo(name), "mat": HallKit.lit(), "matName": mat, "hp": hp, "outline": outline, "scene": R.abs})
+
+## живой солдат (полная анимация частей)
+func _bkActor(kind: String, model: String, race, sc: float, pos: Vector3, yaw: float, role: String, ph: float) -> void:
+	var R: Dictionary = barracks.R
+	var opts := {"model": model}
+	if race != null: opts["race"] = race
+	var ch = buildCharacter(kind, 0, opts)
+	if ch == null: return
+	var root := _root(ch)
+	root.scale = Vector3.ONE * sc; root.position = pos; root.rotation.y = yaw
+	(R.group as Node3D).add_child(root)
+	var fwd := Vector3(sin(yaw), 0, cos(yaw))
+	barracks.actors.append({"ch": ch, "role": role, "ph": ph, "t": randf() * 3, "home": pos, "side": fwd, "last": 0.0,
+		"hit": Vector3(R.cx, 0, R.cz) + pos + fwd * 1.0 + Vector3(0, 1.0, 0)})
+
+## строй: две позы (замах / удар) одним MultiMesh каждая, по очереди — «муштра» за 4 вызова отрисовки
+func _bkCrowd(R: Dictionary, kind: String, model: String, race, xfs: Array, period: float, ph: float, style: String, outline := 0.012) -> void:
+	if xfs.is_empty(): return
+	var a := _poseGeo(kind, model, race, {"attack": 0.15, "style": style, "t": 0.0})
+	var b := _poseGeo(kind, model, race, {"attack": 0.6, "style": style, "t": 0.0})
+	if a == null or b == null: return
+	var ga := _crowdMM(R.group, a, xfs, outline)
+	var gb := _crowdMM(R.group, b, xfs, outline)
+	barracks.crowds.append({"a": ga, "b": gb, "period": period, "ph": ph})
+
+static var _crowdMat: ToonMat = null
+func _crowdMM(parent: Node3D, geo: Geo, xfs: Array, outline := 0.012) -> Node3D:
+	if _crowdMat == null: _crowdMat = Toon.vcToon()
+	var grp := G3.new("crowd")
+	var mk := func(m: Mesh, mat: Material) -> void:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = m; mm.instance_count = xfs.size()
+		for i in xfs.size(): mm.set_instance_transform(i, xfs[i])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm; mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		grp.add_child(mi)
+	mk.call(geo.mesh(), _crowdMat)
+	if outline > 0: mk.call(geo.smooth().mesh(), Toon.outlineMat(outline))
+	parent.add_child(grp)
+	return grp
+
+## снимок персонажа в позе: все части одним Geo с вершинными цветами
+func _poseGeo(kind: String, model: String, race, st: Dictionary) -> Geo:
+	var opts := {"model": model}
+	if race != null: opts["race"] = race
+	var ch = buildCharacter(kind, 0, opts)
+	if ch == null: return null
+	animate(ch, st)
+	var root := _root(ch)
+	var list := []
+	_collectGeo(root, Transform3D(), list)
+	root.free()
+	return Geo.merge(list) if not list.is_empty() else null
+
+func _collectGeo(n: Node, xf: Transform3D, out: Array) -> void:
+	for c in n.get_children():
+		if not (c is Node3D) or not (c as Node3D).visible: continue
+		var cx: Transform3D = xf * (c as Node3D).transform
+		if c is M3:
+			var m := c as M3
+			if m.name == "outline" or m.geometry == null: continue
+			if m.geometry.col.size() == m.geometry.pos.size(): out.append(m.geometry.clone().apply(cx))
+		_collectGeo(c, cx, out)
+
+func updateBarracks(dt: float) -> void:
+	var B := barracks
+	if B.is_empty(): return
+	var g = game
+	B.t += dt
+	for C in B.crowds:
+		var on: bool = fmod(B.t / C.period + C.ph, 1.0) < 0.5
+		C.a.visible = on; C.b.visible = not on
+	for A in B.actors:
+		A.t += dt
+		var root := _root(A.ch)
+		var cyc: float = fmod(A.t * 0.75 + A.ph, 1.0)
+		animate(A.ch, {"attack": cyc, "style": "melee", "t": A.t, "walkPhase": A.t * 5, "walkAmp": 0.25 if A.role == "spar" else 0.0})
+		root.position = A.home + A.side * (sin(A.t * 1.3 + A.ph * 6) * 0.12)
+		if A.role == "dummy" and A.last < 0.6 and cyc >= 0.6:   # удар по чучелу — летит солома
+			g.fx.particles.burst(A.hit, 6, 0xe2c278, 1.2, 0.06, 0.45)
+		A.last = cyc
+	for H in B.hounds:
+		H.t += dt
+		var root := _root(H.ch)
+		var w: float = 0.9 / maxf(0.5, H.amp)
+		root.position = H.c + Vector3(sin(H.t * w) * H.amp, 0, 0)
+		root.rotation.y = PI / 2 if cos(H.t * w) > 0 else -PI / 2
+		_call(H.ch, "tick", [dt, {"walkAmp": 0.6, "attack": 0}, false])
+		if randf() < 0.15: g.fx.particles.spawn(root.global_position + Vector3(0, 0.55, 0), Vector3(0, 0.6, 0), 0xff5020, 0.07, 0.6, {"drag": 0.5})
+	for f in B.fires:
+		if randf() < 0.35:
+			g.fx.particles.spawn(f + Vector3((randf() - 0.5) * 0.4, 0, (randf() - 0.5) * 0.4), Vector3(0, 1.2 + randf() * 0.8, 0), 0xffb050 if randf() < 0.5 else 0xff6020, 0.28, 0.6, {"drag": 0.6})
+
+## вернуть туман и дальность камеры зала после Казарм
+func _restoreSky() -> void:
+	if _fogSave != null: Lights.fog(_fogSave[0], _fogSave[1], _fogSave[2], _fogSave[3])
+	_fogSave = null
+	game.camera.far = 80

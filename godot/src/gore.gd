@@ -50,14 +50,11 @@ static func _keepIn(p: Vector3, margin: float, arenaMax: float) -> Array:
 		if r <= arenaMax: return [p, null]
 		p.x *= arenaMax / r; p.z *= arenaMax / r
 		return [p, Vector3(p.x / arenaMax, 0, p.z / arenaMax)]
-	var R = A.regionAt(p.x, p.z)
-	var q: Vector3 = A.keepIn(p, margin, arenaMax)
-	if q.is_equal_approx(p): return [q, null]
-	if R == null: return [q, Vector3(q.x / arenaMax, 0, q.z / arenaMax)]
-	var n := Vector3.ZERO
-	if not is_equal_approx(q.x, p.x): n = Vector3(signf(p.x - q.x), 0, 0)
-	if not is_equal_approx(q.z, p.z): n = Vector3(0, 0, signf(p.z - q.z))
-	return [q, n]
+	return A.keepInN(p, margin, arenaMax)
+
+static func _floorY(x: float, z: float) -> float:
+	var A = _arena()
+	return float(A.floorY(x, z)) if A else 0.0
 
 static func _ceilAt(x: float, z: float) -> float:
 	var A = _arena()
@@ -583,10 +580,11 @@ func cutCorpses(a: Vector3, b: Vector3, vel: Vector3, power: float) -> int:
 # предметы арены, которые можно бросать
 func spawnProps(_pillars = null) -> void:
 	var defs := [barrel, crate, rock, barrel, crate, rock, barrel, crate]
+	# по краям нефа и в боковых нефах — не на дороге к трону и не у дверей
+	var spots := [Vector3(-4.0, 0, -1.2), Vector3(4.1, 0, -6.1), Vector3(-4.2, 0, -11.2), Vector3(3.6, 0, -12.4),
+		Vector3(-9.0, 0, 0.0), Vector3(9.1, 0, 6.5), Vector3(-8.9, 0, 11.0), Vector3(9.0, 0, -4.6)]
 	for i in defs.size():
-		var a := float(i) / defs.size() * TAU + 0.35; var r := 6.5 + (i % 3) * 1.2
-		var p := Vector3(sin(a) * r, 0, cos(a) * r)
-		if p.z < -7.5: p.z += 4 # не загораживаем ворота
+		var p: Vector3 = spots[i]
 		var o: Dictionary = defs[i].call()
 		var mesh: M3 = o.mesh
 		mesh.position = Vector3(p.x, o.radius * 0.6, p.z); mesh.rotation.y = randf() * 6
@@ -673,16 +671,18 @@ func update(dt: float) -> void:
 		if d.held: continue
 		var p: Vector3 = d.obj.position
 		var v: Vector3 = d.vel
-		var moving: bool = v.length_squared() > 0.0004 or p.y > d.groundY + 0.01
+		var gy: float = d.groundY + _floorY(p.x, p.z)   # помост и ступени
+		var moving: bool = v.length_squared() > 0.0004 or p.y > gy + 0.01
 		if not moving:
 			d.ang *= maxf(0, 1 - dt * 6); continue
 		v.y -= GRAV * dt
 		p += v * dt
+		gy = d.groundY + _floorY(p.x, p.z)
 		if d.kind != "corpse" and d.ang.length_squared() > 1e-4:
 			var q := Quaternion(d.ang.normalized(), d.ang.length() * dt)
 			d.obj.quaternion = (q * d.obj.quaternion).normalized()
-		if p.y < d.groundY:
-			p.y = d.groundY
+		if p.y < gy:
+			p.y = gy
 			var impact := -v.y
 			if impact > 3:
 				d.obj.position = p; d.vel = v

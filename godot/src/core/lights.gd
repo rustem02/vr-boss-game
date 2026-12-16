@@ -14,6 +14,8 @@ static func directional(color, intensity: float, dir: Vector3) -> void:
 static func point(i: int, pos: Vector3, color, intensity: float, distance := 0.0, decay := 2.0) -> void:
 	_gs("g_pl%d_pos" % i, pos); _gs("g_pl%d_col" % i, _lin(color) * intensity); _gs("g_pl%d_par" % i, Vector2(distance, decay))
 static func point_off(i: int) -> void: _gs("g_pl%d_col" % i, Vector3.ZERO)
+static var cur_fog := [0x141626, 12.0, 42.0, true]   # последний заданный туман (чтобы вернуть его после казарм)
 static func fog(color, near: float, far: float, on := true) -> void:
+	cur_fog = [color, near, far, on]
 	var c := T3.col(color)
 	_gs("g_fog", Vector4(c.r, c.g, c.b, 1.0 if on else 0.0)); _gs("g_fog_range", Vector2(near, far))
