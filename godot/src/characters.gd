@@ -25,6 +25,7 @@ class Ch extends RefCounted:
 	var female := false
 	var undead := false
 	var baked := false
+	var cutR = null # {часть: радиус культи}, если у модели он свой (AdvModels); иначе Gore.PIECE
 	var creature = null
 	var color = null
 	var len := 0.0
@@ -72,11 +73,12 @@ static func variantOf(type: String, v) -> Dictionary:
 	if v != null and int(v) >= 0 and int(v) < vl.size(): t.merge(vl[int(v)], true)
 	return t
 
-# Готовые модели для классов (proc — свои процедурные аниме-персонажи)
+# Готовые модели для классов (proc — свои процедурные аниме-персонажи).
+# adv_* — мечник и маг из VRoid (AdvModels); их нет без папки assets/adventurers — тогда они не выбираются.
 const MODEL_POOL := {
-	"warrior": ["knight_a", "knight_b", "barb_a", "barb_b", "rogue_h", "q_soldier_f", "q_adv_m", "proc"],
+	"warrior": ["knight_a", "knight_b", "barb_a", "barb_b", "rogue_h", "q_soldier_f", "q_adv_m", "proc", "adv_swordsman", "adv_swordsman"],
 	"archer": ["rogue_a", "rogue_a", "q_medieval", "proc"],
-	"mage": ["mage_a", "mage_b", "q_witch", "proc"],
+	"mage": ["mage_a", "mage_b", "q_witch", "proc", "adv_mage", "adv_mage"],
 	"priest": ["proc"],
 }
 const RACE_W := [["human", 4.0], ["elf", 1.5], ["dwarf", 1.5], ["orc", 1.5], ["halfling", 1.2]]
@@ -321,9 +323,19 @@ static func buildCharacter(type: String, variant = null, opts := {}) -> Ch:
 	var def: Dictionary = TYPES[type]
 	var cls: String = def.get("cls", type)
 	var pool = def.get("models", MODEL_POOL.get(type))
-	var mid: String = opts.get("model") if opts.get("model") != null else (pool[randi() % pool.size()] if pool != null else "proc")
+	var mid: String = opts.get("model") if opts.get("model") != null else (_pickModel(pool) if pool != null else "proc")
+	if AdvModels.has(mid):
+		var ach := AdvModels.build(type, cls, mid, opts)
+		if ach != null: return ach
 	if mid != "proc" and Models.hasModel(mid): return buildBaked(type, cls, mid, opts)
 	return buildProc(cls if VARIANTS.has(cls) else type, variant)
+
+## случайная модель из пула; авантюристы из VRoid — только если их файлы на месте
+static func _pickModel(pool: Array) -> String:
+	var ok := []
+	for m in pool:
+		if not str(m).begins_with("adv_") or AdvModels.has(m): ok.append(m)
+	return ok[randi() % ok.size()] if not ok.is_empty() else "proc"
 
 static func _shadow(r: float) -> M3:
 	var shadow := M3.new(Geo.circle(r, 16), BasicMat.new({"color": 0x000000, "transparent": true, "opacity": 0.35, "depthWrite": false}))
