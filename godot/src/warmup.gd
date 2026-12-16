@@ -38,6 +38,7 @@ static func _precreate(game) -> void:
 	Destruct.markMats()
 	Toon.outlineMat(0.01)
 	AdvModels.warm()   # модели авантюристов из VRoid: загрузка, контур и их варианты тун-шейдера
+	Hands.mats()       # руки Повелителя из GLB: их тун-шейдер со свечением трещин и контур
 	var opts := [
 		{"transparent": true, "depthWrite": false, "additive": true, "billboard": true, "rotation": 0.0, "renderOrder": 11},   # fx.impact
 		{"transparent": true, "depthWrite": false, "additive": true, "side": T3.DOUBLE, "renderOrder": 8},                    # fx.ring

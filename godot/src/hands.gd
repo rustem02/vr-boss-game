@@ -1,6 +1,10 @@
 ## Порт hands.js. Латные руки Повелителя с настоящими пальцами.
 ## В JS рука — один SkinnedMesh; здесь — жёсткие куски (тун + контур) под узлами-«костями» (G3):
-## ладонь, 4 пальца по 3 фаланги и большой палец. API как в JS:
+## ладонь, 4 пальца по 3 фаланги и большой палец.
+## Куски — из assets/hands/hands.glb (модель из Blender: 3d_models/tools/hands/build_hands.py):
+## по объекту на кость, начало объекта в точке привязки кости, координаты — grip space правой руки.
+## Текстуры: hands_base.png (цвет) и hands_glow.png (R — светящиеся трещины, G — блеск металла и когтей).
+## Если GLB нет — старые куски из примитивов (buildGeo). API как в JS:
 ##   var h := Hands.Hand.new(left); parent.add_child(h.root); h.pose({...}); h.update(dt)
 ##   h.fingers[i].bones[j] (Node3D, кончик фаланги — локально (0, -L[j], 0)), h.fingers[i].L, h.thumb[j],
 ##   h.target / h.cur (Dictionary).
@@ -81,10 +85,73 @@ static func fromUnitVectors(a: Vector3, b: Vector3) -> Quaternion:
 	return q.normalized()
 
 # ---- материал (общий на обе руки) ----
-static var toonMat: ToonMat = null
+static var toonMat: ToonMat = null      # запасные куски из примитивов (цвета вершин)
+static var glbMat: ToonMat = null       # модель из GLB: атлас + свечение трещин
+const DIR := "res://assets/hands/"
+const OUTLINE_W := 0.0022               # контур тоньше, чем у запасных кусков: пальцы узкие
+const GLOW_COL := Color(0.62, 0.22, 1.0)
+const GLOW_HOT := Color(0.95, 0.78, 1.0)
 static func mats() -> void:
-	if toonMat: return
-	toonMat = Toon.vcToon()
+	if toonMat == null: toonMat = Toon.vcToon()
+	if glbMat == null and loadModel(): glbMat = _glbMat()
+	Toon.outlineMat(OUTLINE_W)
+
+## Тун с картой цвета; поверх — свечение трещин (пульсирует и бежит по руке) и ступенчатый блик
+## на металле и когтях. Шейдер попадает в MatLib._cache, его прогревает Warmup.
+static func _glbMat() -> ToonMat:
+	var m := ToonMat.new({"color": 0xffffff, "map": load(DIR + "hands_base.png"), "inject": {
+		"uniforms": "uniform sampler2D glow_map : filter_linear_mipmap, hint_default_black;\nuniform vec3 glow_col = vec3(0.62, 0.22, 1.0);\nuniform vec3 glow_hot = vec3(0.95, 0.78, 1.0);\nuniform float glow_k = 1.0;\nuniform float spec_k = 0.55;\n",
+		"fragment": """	vec4 gm = texture(glow_map, UV);
+	vec3 vdir = normalize(CAMERA_POSITION_WORLD - v_wp);
+	float sp = step(0.93, dot(n, normalize(g_dir_dir + vdir))) * gm.g;
+	c += sp * spec_k * (g_dir_col * 0.6 + vec3(0.25, 0.2, 0.35));
+	float pulse = 0.72 + 0.28 * sin(TIME * 2.3 - (v_lp.y + v_lp.z) * 55.0);
+	float core = smoothstep(0.55, 0.95, gm.r);
+	c = mix(c, glow_hot * (0.75 + 0.25 * pulse), core * glow_k) + glow_col * gm.r * (0.35 + 0.65 * pulse) * glow_k;
+"""}})
+	m.set_shader_parameter("glow_map", load(DIR + "hands_glow.png"))
+	return m
+
+## Загрузить GLB с кусками рук (один раз). false — модели нет, тогда руки из примитивов.
+static var glbParts = null      # null — ещё не пробовали; [] — нет модели; иначе 16 × {mesh, ol}
+static func loadModel() -> bool:
+	if glbParts != null: return glbParts.size() == 16
+	glbParts = []
+	var gp := DIR + "hands.glb"
+	if not ResourceLoader.exists(gp) or not ResourceLoader.exists(DIR + "hands_base.png") or not ResourceLoader.exists(DIR + "hands_glow.png"):
+		return false
+	var ps = load(gp)
+	if not (ps is PackedScene):
+		push_warning("Hands: не удалось загрузить " + gp); return false
+	var scene: Node = ps.instantiate()
+	var out := []
+	for b in 16:
+		var mi := scene.find_child(boneName(b), true, false) as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			push_warning("Hands: в %s нет куска %s" % [gp, boneName(b)])
+			scene.free(); return false
+		var mesh: Mesh = mi.mesh
+		# контур: сглаженные нормали, обход граней обратный (как у Geo из three.js)
+		var og := Geo.new()
+		for s in mesh.get_surface_count():
+			var arr := mesh.surface_get_arrays(s)
+			var pos: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var ix = arr[Mesh.ARRAY_INDEX]
+			if ix == null or (ix as PackedInt32Array).is_empty(): ix = PackedInt32Array(range(pos.size()))
+			var base := og.pos.size()
+			og.pos.append_array(pos)
+			for i in range(0, ix.size() - ix.size() % 3, 3):
+				og.idx.append(base + ix[i]); og.idx.append(base + ix[i + 2]); og.idx.append(base + ix[i + 1])
+		out.append({"mesh": mesh, "ol": og.smooth()})
+	scene.free()
+	glbParts = out
+	return true
+
+## Имя кости по индексу (как у узлов-костей руки и объектов в GLB)
+static func boneName(b: int) -> String:
+	if b == 0: return "palm"
+	if b <= 12: return "%s%d" % [FINGERS[(b - 1) / 3].name, (b - 1) % 3]
+	return "thumb%d" % (b - 13)
 
 # ---- геометрия: куски, каждый привязан к одной кости ----
 ## Кости: 0 — ладонь; пальцы 1..12; большой 13..15. Возвращает [{geo, ol}] по костям
@@ -180,7 +247,8 @@ class Hand extends RefCounted:
 
 	func _init(is_left := false) -> void:
 		Hands.mats()
-		var parts: Array = Hands.buildGeo()
+		var glb := Hands.loadModel()
+		var parts: Array = Hands.glbParts if glb else Hands.buildGeo()
 		left = is_left
 		root = G3.new("hand_L" if left else "hand_R")
 		if left: root.scale.x = -1
@@ -206,7 +274,14 @@ class Hand extends RefCounted:
 		# жёсткие куски на костях (+ контур)
 		for bi in bones.size():
 			var d: Dictionary = parts[bi]
-			var m := Toon.partMesh(d.geo, d.ol, Hands.toonMat, 0.006)
+			var m: M3
+			if glb:
+				m = M3.new(null, Hands.glbMat); m.mesh = d.mesh
+				var o := M3.new(d.ol, Toon.outlineMat(Hands.OUTLINE_W))
+				o.noRaycast = true; o.name = "outline"
+				m.add_child(o)
+			else:
+				m = Toon.partMesh(d.geo, d.ol, Hands.toonMat, 0.006)
 			m.name = "piece"
 			(bones[bi] as Node3D).add_child(m)
 			meshes.append(m)
