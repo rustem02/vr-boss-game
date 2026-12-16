@@ -104,6 +104,9 @@ class Enemy extends RefCounted:
 		beast = def.get("creature") != null; undead = def.get("undead", false)
 		root = ch.root
 		scale = 0.66
+		# авантюристы из VRoid — в человеческий рост (у каждого свой), остальные — как раньше
+		var rh = ch.get("realH")
+		if rh != null and float(rh) > 0.0: scale = float(rh) / (ch.top if ch.top else 1.3)
 		root.scale = Vector3.ONE * scale
 		root.position = pos
 		T3.add(g.scene, root)
@@ -114,7 +117,8 @@ class Enemy extends RefCounted:
 		attacking = -1
 		stun = 0; dead = false; deadT = 0; gone = false
 		flash = 0
-		radius = maxf(0.24, def.len * 0.2) if beast else 0.24; height = 0.9
+		var big := scale / 0.66
+		radius = maxf(0.24, def.len * 0.2) if beast else 0.24 * (1.0 + (big - 1.0) * 0.3); height = 0.9 * big
 		range = {"warrior": 1.05 if beast else 0.95, "archer": 6.5, "mage": 6.0, "priest": 7.5}[cls]
 		strafe = -1.0 if randf() < 0.5 else 1.0
 		hitCd = {}

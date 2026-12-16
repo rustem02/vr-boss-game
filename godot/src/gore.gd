@@ -436,13 +436,15 @@ func sever(who, key: String, cut: Vector3, opts := {}):
 	if sc == 0.0:
 		var en = who.get("enemy")
 		sc = _num(en.get("scale"), 0.66) if en != null else 0.66
-	# культя на теле
-	var stump := makeCap(par, part.position, part.quaternion, info.r, false)
+	# культя на теле (радиус — свой у модели, если она его задала)
+	var cutR = ch.get("cutR")
+	var capR: float = float(cutR[key]) if cutR is Dictionary and cutR.has(key) else float(info.r)
+	var stump := makeCap(par, part.position, part.quaternion, capR, false)
 	# отделяем часть, сохраняя её положение в мире
 	T3.attach(scene, part)
 	_sadd(severed, key)
 	for k in KIDS.get(key, []): _sadd(severed, k)
-	var pieceCap := makeCap(part, Vector3.ZERO, Quaternion.IDENTITY, info.r, true)
+	var pieceCap := makeCap(part, Vector3.ZERO, Quaternion.IDENTITY, capR, true)
 	# скорость куска: инерция тела + удар клинка + немного вверх
 	var base = who.get("vel")
 	var v: Vector3 = (base if base is Vector3 else Vector3.ZERO) * 0.5 + cut * (float(opts.get("power", 0.6)) * 0.6) + Vector3(0, 1.2 + randf() * 1.3, 0)
@@ -533,10 +535,11 @@ func add(d) -> void:
 		for x in list:
 			if x.kind == "corpse" and not x.held and x.life > 1: cs.append(x)
 		if cs.size() > 8: cs[0].life = 0.8
-	# ограничиваем количество: убираем самые старые (не те, что в руке)
+	# ограничиваем количество: убираем самые старые (не те, что в руке). Уже исчезающие не считаем,
+	# иначе каждый новый кусок гасил бы всё больше старых и пол очищался целиком
 	var n := 0
 	for x in list:
-		if x.kind == "gib" or x.kind == "corpse": n += 1
+		if (x.kind == "gib" or x.kind == "corpse") and not x.held and x.life > 1: n += 1
 	var i := 0
 	while i < list.size() and n > 50:
 		var o = list[i]

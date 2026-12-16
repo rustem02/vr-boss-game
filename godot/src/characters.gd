@@ -25,6 +25,8 @@ class Ch extends RefCounted:
 	var female := false
 	var undead := false
 	var baked := false
+	var cutR = null # {часть: радиус культи}, если у модели он свой (AdvModels); иначе Gore.PIECE
+	var realH := 0.0 # рост в метрах (AdvModels): враг масштабируется к нему, а не к общим 0.66
 	var creature = null
 	var color = null
 	var len := 0.0
@@ -72,12 +74,16 @@ static func variantOf(type: String, v) -> Dictionary:
 	if v != null and int(v) >= 0 and int(v) < vl.size(): t.merge(vl[int(v)], true)
 	return t
 
-# Готовые модели для классов (proc — свои процедурные аниме-персонажи)
+# Готовые модели для классов (proc — свои процедурные аниме-персонажи).
+# adv_* — авантюристы из VRoid (AdvModels): мечник, паладины, ассасины, новичок и рыцарша — бойцы ближнего боя,
+# лучник и лучница — лучники, маг, колдун и колдунья — маги, лекари и паладинша — жрецы-целители.
+# Без файлов в assets/adventurers они не выбираются.
 const MODEL_POOL := {
-	"warrior": ["knight_a", "knight_b", "barb_a", "barb_b", "rogue_h", "q_soldier_f", "q_adv_m", "proc"],
-	"archer": ["rogue_a", "rogue_a", "q_medieval", "proc"],
-	"mage": ["mage_a", "mage_b", "q_witch", "proc"],
-	"priest": ["proc"],
+	"warrior": ["knight_a", "knight_b", "barb_a", "barb_b", "rogue_h", "q_soldier_f", "q_adv_m", "proc",
+		"adv_swordsman", "adv_paladin_m", "adv_paladin_f", "adv_assassin_m", "adv_assassin_f", "adv_novice", "adv_knight_f"],
+	"archer": ["rogue_a", "rogue_a", "q_medieval", "proc", "adv_archer_m", "adv_archer_f"],
+	"mage": ["mage_a", "mage_b", "q_witch", "proc", "adv_mage", "adv_mage", "adv_sorcerer_m", "adv_sorcerer_f"],
+	"priest": ["proc", "adv_paladin_f", "adv_healer_m", "adv_healer_f"],
 }
 const RACE_W := [["human", 4.0], ["elf", 1.5], ["dwarf", 1.5], ["orc", 1.5], ["halfling", 1.2]]
 
@@ -321,9 +327,19 @@ static func buildCharacter(type: String, variant = null, opts := {}) -> Ch:
 	var def: Dictionary = TYPES[type]
 	var cls: String = def.get("cls", type)
 	var pool = def.get("models", MODEL_POOL.get(type))
-	var mid: String = opts.get("model") if opts.get("model") != null else (pool[randi() % pool.size()] if pool != null else "proc")
+	var mid: String = opts.get("model") if opts.get("model") != null else (_pickModel(pool) if pool != null else "proc")
+	if AdvModels.has(mid):
+		var ach := AdvModels.build(type, cls, mid, opts)
+		if ach != null: return ach
 	if mid != "proc" and Models.hasModel(mid): return buildBaked(type, cls, mid, opts)
 	return buildProc(cls if VARIANTS.has(cls) else type, variant)
+
+## случайная модель из пула; авантюристы из VRoid — только если их файлы на месте
+static func _pickModel(pool: Array) -> String:
+	var ok := []
+	for m in pool:
+		if not str(m).begins_with("adv_") or AdvModels.has(m): ok.append(m)
+	return ok[randi() % ok.size()] if not ok.is_empty() else "proc"
 
 static func _shadow(r: float) -> M3:
 	var shadow := M3.new(Geo.circle(r, 16), BasicMat.new({"color": 0x000000, "transparent": true, "opacity": 0.35, "depthWrite": false}))
