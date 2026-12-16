@@ -1,4 +1,4 @@
-## Авантюристы из VRoid: мечник, маг, паладины и ассасины (парень и девушка). Одеты и нарезаны на жёсткие части в Blender
+## Авантюристы из VRoid: мечник, маг, паладины, ассасины, лекари, колдуны, лучники, новичок и рыцарша. Одеты и нарезаны на жёсткие части в Blender
 ## (скрипты в папке 3d_models/tools/adventurers, README там же в out/adventurers).
 ## Модель — GLB с узлом на каждую часть тела (начало узла в суставе, рост 1.3, лицом к +Z, левая сторона +X)
 ## и JSON с суставами (piv), концами костей (ends) и центрами кусков (centers) — как в models_meta.json.
@@ -17,6 +17,15 @@ const INFO := {
 	"adv_paladin_f": {"female": true, "bent": ["foreR"], "cut": {"head": 0.07, "torso": 0.096, "armL": 0.06, "armR": 0.06, "foreL": 0.034, "foreR": 0.034, "legL": 0.066, "legR": 0.066, "shinL": 0.053, "shinR": 0.053}},
 	"adv_assassin_m": {"female": false, "bent": ["foreR"], "cut": {"head": 0.045, "torso": 0.125, "armL": 0.066, "armR": 0.072, "foreL": 0.035, "foreR": 0.035, "legL": 0.068, "legR": 0.068, "shinL": 0.047, "shinR": 0.047}},
 	"adv_assassin_f": {"female": true, "bent": ["foreR"], "h": 1.63, "cut": {"head": 0.058, "torso": 0.116, "armL": 0.064, "armR": 0.064, "foreL": 0.03, "foreR": 0.03, "legL": 0.064, "legR": 0.064, "shinL": 0.034, "shinR": 0.034}},
+	"adv_sorcerer_m": {"female": false, "cut": {"head": 0.045, "torso": 0.09, "armL": 0.042, "armR": 0.042, "foreL": 0.031, "foreR": 0.03, "legL": 0.059, "legR": 0.059, "shinL": 0.035, "shinR": 0.035}},
+	"adv_sorcerer_f": {"female": true, "cut": {"head": 0.047, "torso": 0.1, "armL": 0.036, "armR": 0.034, "foreL": 0.027, "foreR": 0.026, "legL": 0.062, "legR": 0.062, "shinL": 0.033, "shinR": 0.033}},
+	# у лучников лук — часть offhand в левом кулаке, оружия в правой руке нет; лучница выше из-за ушек (рост 1.3 считан по ним)
+	"adv_archer_m": {"female": false, "cut": {"head": 0.06, "torso": 0.105, "armL": 0.065, "armR": 0.065, "foreL": 0.032, "foreR": 0.032, "legL": 0.068, "legR": 0.068, "shinL": 0.038, "shinR": 0.038}},
+	"adv_archer_f": {"female": true, "h": 1.71, "cut": {"head": 0.06, "torso": 0.095, "armL": 0.05, "armR": 0.05, "foreL": 0.025, "foreR": 0.025, "legL": 0.062, "legR": 0.062, "shinL": 0.034, "shinR": 0.034}},
+	"adv_healer_m": {"female": false, "cut": {"head": 0.045, "torso": 0.115, "armL": 0.06, "armR": 0.06, "foreL": 0.031, "foreR": 0.031, "legL": 0.068, "legR": 0.068, "shinL": 0.045, "shinR": 0.045}},
+	"adv_healer_f": {"female": true, "cut": {"head": 0.042, "torso": 0.085, "armL": 0.045, "armR": 0.043, "foreL": 0.026, "foreR": 0.026, "legL": 0.065, "legR": 0.065, "shinL": 0.036, "shinR": 0.036}},
+	"adv_novice": {"female": false, "bent": ["foreR"], "cut": {"head": 0.065, "torso": 0.105, "armL": 0.047, "armR": 0.047, "foreL": 0.037, "foreR": 0.036, "legL": 0.072, "legR": 0.072, "shinL": 0.052, "shinR": 0.052}},
+	"adv_knight_f": {"female": true, "bent": ["foreR"], "cut": {"head": 0.066, "torso": 0.095, "armL": 0.042, "armR": 0.042, "foreL": 0.03, "foreR": 0.03, "legL": 0.066, "legR": 0.066, "shinL": 0.037, "shinR": 0.037}},
 }
 static var outline_w := 0.005     # толщина контура (единицы модели); 0 — без контура
 static var outline_head := 0.0045

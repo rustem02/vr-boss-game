@@ -64,23 +64,32 @@ func _ready() -> void:
 	ok("has_swordsman", AdvModels.has("adv_swordsman"))
 	ok("has_mage", AdvModels.has("adv_mage"))
 	ok("no_other_ids", not AdvModels.has("knight_a") and not AdvModels.has(null))
+	# --ids=adv_a,adv_b — проверить и снять только этих героев
+	var only := []
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--ids="): only = a.trim_prefix("--ids=").split(",")
 	var ids := []
 	for id in AdvModels.INFO:
-		if AdvModels.has(id): ids.append(id)
+		if AdvModels.has(id) and (only.is_empty() or id in only): ids.append(id)
 	print("ADV_IDS ", ids)
-	# пул классов: авантюристы выпадают
-	var seen := {}
-	for i in 400: seen[Characters._pickModel(Characters.MODEL_POOL.warrior)] = true
-	ok("pool_picks_swordsman", seen.has("adv_swordsman"))
-	for id in ids:
-		if id != "adv_mage": ok("pool_picks_" + id, seen.has(id))
+	# пул классов: каждый авантюрист выпадает в своём классе
+	var type_of := {}
+	for t in Characters.MODEL_POOL:
+		var seen := {}
+		for i in 600: seen[Characters._pickModel(Characters.MODEL_POOL[t])] = true
+		for id in ids:
+			if id in Characters.MODEL_POOL[t]:
+				if not type_of.has(id): type_of[id] = t
+				ok("pool_%s_picks_%s" % [t, id], seen.has(id))
+	if "adv_swordsman" in ids: ok("pool_picks_swordsman", type_of.get("adv_swordsman") == "warrior")
+	for id in ids: ok("in_pool_" + id, type_of.has(id))
 
 	var chars := []
 	var GAP := 0.8
 	var x := -GAP * (ids.size() - 1) / 2.0
 	for id in ids:
 		var t1 := Time.get_ticks_msec()
-		var ch = Characters.buildCharacter("mage" if id == "adv_mage" else "warrior", 0, {"model": id})
+		var ch = Characters.buildCharacter(type_of.get(id, "warrior"), 0, {"model": id})
 		print("ADV_BUILD_MS ", id, " ", Time.get_ticks_msec() - t1)
 		ok(id + "_built", ch != null and ch.variant == id and ch.baked)
 		var want: int = AdvModels._data[id].parts.size()
@@ -95,7 +104,7 @@ func _ready() -> void:
 			if m.get_node_or_null("outline") != null: outlines += 1
 		print("ADV_PARTS ", id, " meshes ", meshes, "/", want, " outlines ", outlines, " tris ", tris, " mats ", ch.mat.mats.size(), " top ", ch.top, " female ", ch.female, " realH %.2f" % ch.realH)
 		ok(id + "_parts", meshes == want and outlines == want and meshes >= 12)
-		ok(id + "_hierarchy", ch.parts.weapon.get_parent() == ch.parts.foreR and (not AdvModels._data[id].meta.piv.has("offhand") or ch.parts.offhand.get_parent() == ch.parts.foreL) and ch.parts.foreR.get_parent() == ch.parts.armR and ch.parts.head.get_parent() == ch.parts.torso and ch.parts.shinL.get_parent() == ch.parts.legL)
+		ok(id + "_hierarchy", (not AdvModels._data[id].meta.piv.has("weapon") or ch.parts.weapon.get_parent() == ch.parts.foreR) and (not AdvModels._data[id].meta.piv.has("offhand") or ch.parts.offhand.get_parent() == ch.parts.foreL) and ch.parts.foreR.get_parent() == ch.parts.armR and ch.parts.head.get_parent() == ch.parts.torso and ch.parts.shinL.get_parent() == ch.parts.legL)
 		ok(id + "_ends", ch.ends.head != null and ch.ends.head.y > 0.12 and ch.ends.shinL.y < -0.3 and ch.ends.torso.y > 0.25)
 		ok(id + "_cutR", ch.cutR is Dictionary and ch.cutR.has("head"))
 		ok(id + "_height", ch.realH > 1.5 and ch.realH < 1.8)
@@ -138,15 +147,18 @@ func _ready() -> void:
 			var piece = gore.sever(who, key, Vector3(randf_range(-2, 2), 0.5, 1.5), {"power": 1})
 			ok("sever_%s_%s" % [who.ch.variant, key], piece != null and who.severed.has(key))
 		ok("caps_" + who.ch.variant, who.ch.parts.head.get_child_count() > 1)
-	var w1: FakeWho = victims[1]
-	ok("weapon_follows_fore", w1.severed.has("foreR") and w1.ch.parts.weapon.get_parent() == w1.ch.parts.foreR)
+	# оружие уходит вместе с отрубленным предплечьем (у лучников оружия в правой руке нет)
+	for who in victims:
+		if AdvModels._data[who.ch.variant].meta.piv.has("weapon"):
+			ok("weapon_follows_fore", who.severed.has("foreR") and who.ch.parts.weapon.get_parent() == who.ch.parts.foreR)
+			break
 	for f in 90:
 		game.time += 1.0 / 30
 		gore.update(1.0 / 30)
 	var lying := 0
 	for d in gore.list:
 		if d.kind == "gib" and d.obj.position.y < 0.3: lying += 1
-	ok("pieces_fell", lying >= 4 * victims.size())
+	ok("pieces_fell", lying >= mini(4 * victims.size(), 45)) # Gore держит не больше 50 кусков
 	print("ADV_GIBS ", gore.list.size(), " lying ", lying, " drops ", gore.drops.alive)
 
 	var out := _out()
@@ -161,7 +173,7 @@ func _ready() -> void:
 		for ch in chars: ch.root.rotation.y = 0
 		st.walkPhase = 1.2; st.walkAmp = 1.0; st.attack = 0.5
 		for i in chars.size():
-			st.style = "cast" if ids[i] == "adv_mage" else "melee"
+			st.style = {"warrior": "melee", "archer": "bow"}.get(type_of.get(ids[i], "warrior"), "cast")
 			Characters.animate(chars[i], st)
 		cam.position = Vector3(2.4, 1.5, D * 0.8); cam.look_at(Vector3(0, 0.85, 0)); await _shot(out + "/adv_anim.png")
 		cam.position = Vector3(0, 1.8, -0.4); cam.look_at(Vector3(0, 0.2, -2.6)); await _shot(out + "/adv_gore.png")

@@ -75,14 +75,15 @@ static func variantOf(type: String, v) -> Dictionary:
 	return t
 
 # Готовые модели для классов (proc — свои процедурные аниме-персонажи).
-# adv_* — авантюристы из VRoid (AdvModels): мечник, паладины и ассасины — бойцы ближнего боя,
-# маг — маг, паладинша ещё и жрица-целительница. Без файлов в assets/adventurers они не выбираются.
+# adv_* — авантюристы из VRoid (AdvModels): мечник, паладины, ассасины, новичок и рыцарша — бойцы ближнего боя,
+# лучник и лучница — лучники, маг, колдун и колдунья — маги, лекари и паладинша — жрецы-целители.
+# Без файлов в assets/adventurers они не выбираются.
 const MODEL_POOL := {
 	"warrior": ["knight_a", "knight_b", "barb_a", "barb_b", "rogue_h", "q_soldier_f", "q_adv_m", "proc",
-		"adv_swordsman", "adv_paladin_m", "adv_paladin_f", "adv_assassin_m", "adv_assassin_f"],
-	"archer": ["rogue_a", "rogue_a", "q_medieval", "proc"],
-	"mage": ["mage_a", "mage_b", "q_witch", "proc", "adv_mage", "adv_mage"],
-	"priest": ["proc", "adv_paladin_f"],
+		"adv_swordsman", "adv_paladin_m", "adv_paladin_f", "adv_assassin_m", "adv_assassin_f", "adv_novice", "adv_knight_f"],
+	"archer": ["rogue_a", "rogue_a", "q_medieval", "proc", "adv_archer_m", "adv_archer_f"],
+	"mage": ["mage_a", "mage_b", "q_witch", "proc", "adv_mage", "adv_mage", "adv_sorcerer_m", "adv_sorcerer_f"],
+	"priest": ["proc", "adv_paladin_f", "adv_healer_m", "adv_healer_f"],
 }
 const RACE_W := [["human", 4.0], ["elf", 1.5], ["dwarf", 1.5], ["orc", 1.5], ["halfling", 1.2]]
 

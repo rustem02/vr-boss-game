@@ -535,10 +535,11 @@ func add(d) -> void:
 		for x in list:
 			if x.kind == "corpse" and not x.held and x.life > 1: cs.append(x)
 		if cs.size() > 8: cs[0].life = 0.8
-	# ограничиваем количество: убираем самые старые (не те, что в руке)
+	# ограничиваем количество: убираем самые старые (не те, что в руке). Уже исчезающие не считаем,
+	# иначе каждый новый кусок гасил бы всё больше старых и пол очищался целиком
 	var n := 0
 	for x in list:
-		if x.kind == "gib" or x.kind == "corpse": n += 1
+		if (x.kind == "gib" or x.kind == "corpse") and not x.held and x.life > 1: n += 1
 	var i := 0
 	while i < list.size() and n > 50:
 		var o = list[i]
