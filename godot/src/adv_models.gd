@@ -1,4 +1,4 @@
-## Авантюристы из VRoid: мечник и маг. Одеты и нарезаны на жёсткие части в Blender
+## Авантюристы из VRoid: мечник, маг, паладины и ассасины (парень и девушка). Одеты и нарезаны на жёсткие части в Blender
 ## (скрипты в папке 3d_models/tools/adventurers, README там же в out/adventurers).
 ## Модель — GLB с узлом на каждую часть тела (начало узла в суставе, рост 1.3, лицом к +Z, левая сторона +X)
 ## и JSON с суставами (piv), концами костей (ends) и центрами кусков (centers) — как в models_meta.json.
@@ -13,6 +13,10 @@ const DIR := "res://assets/adventurers/"
 const INFO := {
 	"adv_swordsman": {"female": false, "bent": ["foreR"], "cut": {"head": 0.05, "torso": 0.105, "armL": 0.05, "armR": 0.045, "foreL": 0.034, "foreR": 0.033, "legL": 0.062, "legR": 0.062, "shinL": 0.037, "shinR": 0.037}},
 	"adv_mage": {"female": true, "cut": {"head": 0.052, "torso": 0.105, "armL": 0.042, "armR": 0.042, "foreL": 0.034, "foreR": 0.034, "legL": 0.063, "legR": 0.063, "shinL": 0.034, "shinR": 0.034}},
+	"adv_paladin_m": {"female": false, "bent": ["foreR"], "cut": {"head": 0.065, "torso": 0.112, "armL": 0.06, "armR": 0.06, "foreL": 0.033, "foreR": 0.033, "legL": 0.064, "legR": 0.064, "shinL": 0.055, "shinR": 0.055}},
+	"adv_paladin_f": {"female": true, "bent": ["foreR"], "cut": {"head": 0.07, "torso": 0.096, "armL": 0.06, "armR": 0.06, "foreL": 0.034, "foreR": 0.034, "legL": 0.066, "legR": 0.066, "shinL": 0.053, "shinR": 0.053}},
+	"adv_assassin_m": {"female": false, "bent": ["foreR"], "cut": {"head": 0.045, "torso": 0.125, "armL": 0.066, "armR": 0.072, "foreL": 0.035, "foreR": 0.035, "legL": 0.068, "legR": 0.068, "shinL": 0.047, "shinR": 0.047}},
+	"adv_assassin_f": {"female": true, "bent": ["foreR"], "h": 1.63, "cut": {"head": 0.058, "torso": 0.116, "armL": 0.064, "armR": 0.064, "foreL": 0.03, "foreR": 0.03, "legL": 0.064, "legR": 0.064, "shinL": 0.034, "shinR": 0.034}},
 }
 static var outline_w := 0.005     # толщина контура (единицы модели); 0 — без контура
 static var outline_head := 0.0045
@@ -208,8 +212,9 @@ static func build(_type: String, _cls: String, id: String, _opts := {}) -> Chara
 			mi.add_child(o)
 		mi.basis = _unrest(k, bent)
 		parts[k].add_child(mi)
-	# оружие повёрнуто вместе с мешем предплечья
+	# оружие и щит повёрнуты вместе с мешем предплечья
 	if parts.has("weapon"): parts.weapon.basis = _unrest("foreR", bent)
+	if parts.has("offhand"): parts.offhand.basis = _unrest("foreL", bent)
 	var shadow := Characters._shadow(0.26)
 	root.add_child(shadow)
 	# концы костей (для выбора места разреза) — в координатах своей части, как у Models.buildModel
@@ -230,4 +235,13 @@ static func build(_type: String, _cls: String, id: String, _opts := {}) -> Chara
 	ch.ends = ends; ch.centers = centers; ch.top = float(meta.get("height", 1.3))
 	ch.female = I.female; ch.undead = false; ch.baked = true
 	ch.cutR = I.cut
+	ch.realH = realHeight(I)
 	return ch
+
+## Рост в метрах: игрок около 1.8, герои на голову ниже — парни в среднем 1.68, девушки 1.60, с разбросом.
+## INFO.h — свой средний рост модели (у ассасинши высота модели считана по капюшону, он выше макушки)
+const H_MALE := 1.68
+const H_FEMALE := 1.60
+static func realHeight(I: Dictionary) -> float:
+	var mean: float = I.get("h", H_FEMALE if I.female else H_MALE)
+	return mean + clampf(randfn(0.0, 0.025), -0.06, 0.06)

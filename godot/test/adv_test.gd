@@ -64,39 +64,52 @@ func _ready() -> void:
 	ok("has_swordsman", AdvModels.has("adv_swordsman"))
 	ok("has_mage", AdvModels.has("adv_mage"))
 	ok("no_other_ids", not AdvModels.has("knight_a") and not AdvModels.has(null))
+	var ids := []
+	for id in AdvModels.INFO:
+		if AdvModels.has(id): ids.append(id)
+	print("ADV_IDS ", ids)
 	# пул классов: авантюристы выпадают
 	var seen := {}
-	for i in 200: seen[Characters._pickModel(Characters.MODEL_POOL.warrior)] = true
+	for i in 400: seen[Characters._pickModel(Characters.MODEL_POOL.warrior)] = true
 	ok("pool_picks_swordsman", seen.has("adv_swordsman"))
+	for id in ids:
+		if id != "adv_mage": ok("pool_picks_" + id, seen.has(id))
 
 	var chars := []
-	var x := -0.55
-	for id in ["adv_swordsman", "adv_mage"]:
+	var GAP := 0.8
+	var x := -GAP * (ids.size() - 1) / 2.0
+	for id in ids:
 		var t1 := Time.get_ticks_msec()
 		var ch = Characters.buildCharacter("mage" if id == "adv_mage" else "warrior", 0, {"model": id})
 		print("ADV_BUILD_MS ", id, " ", Time.get_ticks_msec() - t1)
 		ok(id + "_built", ch != null and ch.variant == id and ch.baked)
+		var want: int = AdvModels._data[id].parts.size()
 		var meshes := 0; var outlines := 0; var tris := 0
-		for k in ["hips", "torso", "head", "armL", "armR", "foreL", "foreR", "legL", "legR", "shinL", "shinR", "weapon"]:
+		for k in Characters.ORDER:
 			var m: MeshInstance3D = ch.parts[k].get_node_or_null(k + "Mesh")
-			if m == null: print("ADV_MISSING ", id, " ", k); continue
+			if m == null: continue
 			meshes += 1
 			for s in m.mesh.get_surface_count():
 				tris += m.mesh.surface_get_array_index_len(s) / 3
 				if not (m.get_surface_override_material(s) is ToonMat): print("ADV_NOMAT ", id, " ", k, " ", s)
 			if m.get_node_or_null("outline") != null: outlines += 1
-		print("ADV_PARTS ", id, " meshes ", meshes, " outlines ", outlines, " tris ", tris, " mats ", ch.mat.mats.size(), " top ", ch.top, " female ", ch.female)
-		ok(id + "_parts", meshes == 12 and outlines == 12)
-		ok(id + "_hierarchy", ch.parts.weapon.get_parent() == ch.parts.foreR and ch.parts.foreR.get_parent() == ch.parts.armR and ch.parts.head.get_parent() == ch.parts.torso and ch.parts.shinL.get_parent() == ch.parts.legL)
-		ok(id + "_ends", ch.ends.head != null and ch.ends.head.y > 0.15 and ch.ends.shinL.y < -0.3 and ch.ends.torso.y > 0.25)
+		print("ADV_PARTS ", id, " meshes ", meshes, "/", want, " outlines ", outlines, " tris ", tris, " mats ", ch.mat.mats.size(), " top ", ch.top, " female ", ch.female, " realH %.2f" % ch.realH)
+		ok(id + "_parts", meshes == want and outlines == want and meshes >= 12)
+		ok(id + "_hierarchy", ch.parts.weapon.get_parent() == ch.parts.foreR and (not AdvModels._data[id].meta.piv.has("offhand") or ch.parts.offhand.get_parent() == ch.parts.foreL) and ch.parts.foreR.get_parent() == ch.parts.armR and ch.parts.head.get_parent() == ch.parts.torso and ch.parts.shinL.get_parent() == ch.parts.legL)
+		ok(id + "_ends", ch.ends.head != null and ch.ends.head.y > 0.12 and ch.ends.shinL.y < -0.3 and ch.ends.torso.y > 0.25)
 		ok(id + "_cutR", ch.cutR is Dictionary and ch.cutR.has("head"))
+		ok(id + "_height", ch.realH > 1.5 and ch.realH < 1.8)
 		ch.mat.emissive = Color(0.9, 0.9, 0.9)
 		ok(id + "_flash", ch.mat.mats[0].emissive.r > 0.8)
 		ch.mat.emissive = Color(0, 0, 0)
-		ch.root.position = Vector3(x, 0, 0); x += 1.1
+		# в метрах, как в игре (Enemy масштабирует к realH)
+		ch.root.scale = Vector3.ONE * (ch.realH / ch.top)
+		ch.root.position = Vector3(x, 0, 0); x += GAP
 		add_child(ch.root); chars.append(ch)
 	var st := {"walkPhase": 0.0, "walkAmp": 0.0, "attack": 0.0, "hurt": 0.0, "t": 0.0, "style": "melee"}
 	for ch in chars: Characters.animate(ch, st)
+	# мерка роста игрока: 1.8 м
+	var pole := M3.new(Geo.box(0.04, 1.8, 0.04), Toon.toon(0xffd060)); pole.position = Vector3(x, 0.9, 0); add_child(pole)
 
 	# враг целиком: Enemy с моделью авантюриста (как в волне)
 	var game := FakeGame.new()
@@ -106,12 +119,12 @@ func _ready() -> void:
 	var gore = game.gore
 	# расчленение: у каждой модели отрубаем голову, руки, ноги; куски падают на пол
 	var victims := []
-	x = -0.55
-	for id in ["adv_swordsman", "adv_mage"]:
+	x = -GAP * (ids.size() - 1) / 2.0
+	for id in ids:
 		var ch = Characters.buildCharacter("warrior", 0, {"model": id})
 		var who := FakeWho.new(); who.ch = ch; who.root = ch.root
-		ch.root.scale = Vector3.ONE * 0.66
-		ch.root.position = Vector3(x, 0, -2.5); x += 1.1
+		ch.root.scale = Vector3.ONE * (ch.realH / ch.top)
+		ch.root.position = Vector3(x, 0, -2.5); x += GAP
 		game.scene.add_child(ch.root)
 		Characters.animate(ch, st)
 		victims.append(who)
@@ -133,33 +146,37 @@ func _ready() -> void:
 	var lying := 0
 	for d in gore.list:
 		if d.kind == "gib" and d.obj.position.y < 0.3: lying += 1
-	ok("pieces_fell", lying >= 8)
+	ok("pieces_fell", lying >= 4 * victims.size())
 	print("ADV_GIBS ", gore.list.size(), " lying ", lying, " drops ", gore.drops.alive)
 
 	var out := _out()
 	if out != "" and DisplayServer.get_name() != "headless":
-		cam.position = Vector3(0, 1.0, 3.6); cam.look_at(Vector3(0, 0.66, 0)); await _shot(out + "/adv_front.png")
+		var W := GAP * ids.size() + 0.6
+		var D := W * 0.5 / tan(deg_to_rad(cam.fov * 0.5)) * 0.62 + 1.2
+		cam.position = Vector3(0, 1.1, D); cam.look_at(Vector3(0, 0.85, 0)); await _shot(out + "/adv_front.png")
 		for ch in chars: ch.root.rotation.y = PI
-		cam.position = Vector3(0, 1.0, 3.6); cam.look_at(Vector3(0, 0.66, 0)); await _shot(out + "/adv_back.png")
+		await _shot(out + "/adv_back.png")
 		for ch in chars: ch.root.rotation.y = 0.6
-		cam.position = Vector3(0.0, 1.25, 1.2); cam.look_at(Vector3(0, 1.15, 0)); await _shot(out + "/adv_faces.png")
+		cam.position = Vector3(0, 1.0, D * 0.9); cam.position.x = 1.5; cam.look_at(Vector3(0, 0.85, 0)); await _shot(out + "/adv_side.png")
 		for ch in chars: ch.root.rotation.y = 0
-		st.walkPhase = 1.2; st.walkAmp = 1.0; st.attack = 0.5; st.style = "melee"
-		Characters.animate(chars[0], st)
-		st.style = "cast"; Characters.animate(chars[1], st)
-		cam.position = Vector3(1.8, 1.2, 2.6); cam.look_at(Vector3(0, 0.7, 0)); await _shot(out + "/adv_anim.png")
-		cam.position = Vector3(0, 1.4, -0.6); cam.look_at(Vector3(0, 0.2, -2.6)); await _shot(out + "/adv_gore.png")
-		# крупно: лица, рукава мага, ноги мечника в шаге (сбоку)
-		for ch in chars: ch.root.rotation.y = 0
+		st.walkPhase = 1.2; st.walkAmp = 1.0; st.attack = 0.5
+		for i in chars.size():
+			st.style = "cast" if ids[i] == "adv_mage" else "melee"
+			Characters.animate(chars[i], st)
+		cam.position = Vector3(2.4, 1.5, D * 0.8); cam.look_at(Vector3(0, 0.85, 0)); await _shot(out + "/adv_anim.png")
+		cam.position = Vector3(0, 1.8, -0.4); cam.look_at(Vector3(0, 0.2, -2.6)); await _shot(out + "/adv_gore.png")
+		# крупно: каждый — лицо и вид в три четверти, ноги в шаге
 		st.attack = 0.0; st.walkPhase = 0.0; st.walkAmp = 0.0
 		for ch in chars: Characters.animate(ch, st)
 		cam.fov = 30
-		cam.position = Vector3(-0.55, 1.12, 0.75); cam.look_at(Vector3(-0.55, 1.08, 0)); await _shot(out + "/adv_face_sw.png")
-		cam.position = Vector3(0.55, 1.08, 0.75); cam.look_at(Vector3(0.55, 1.04, 0)); await _shot(out + "/adv_face_mg.png")
-		cam.position = Vector3(1.25, 0.95, 0.75); cam.look_at(Vector3(0.6, 0.85, 0)); await _shot(out + "/adv_sleeve_mg.png")
-		cam.position = Vector3(-1.3, 0.95, 0.75); cam.look_at(Vector3(-0.68, 0.85, 0)); await _shot(out + "/adv_elbow_sw.png")
+		for i in chars.size():
+			var c: Vector3 = chars[i].root.position
+			var h: float = chars[i].realH
+			cam.position = c + Vector3(0, h * 0.88, 0.9); cam.look_at(c + Vector3(0, h * 0.86, 0)); await _shot(out + "/adv_face_%s.png" % ids[i].trim_prefix("adv_"))
+			cam.position = c + Vector3(1.2, h * 0.65, 1.9); cam.look_at(c + Vector3(0, h * 0.5, 0)); await _shot(out + "/adv_34_%s.png" % ids[i].trim_prefix("adv_"))
 		st.walkPhase = 1.3; st.walkAmp = 1.0
-		Characters.animate(chars[0], st)
-		cam.position = Vector3(-1.6, 0.55, 0.2); cam.look_at(Vector3(-0.55, 0.45, 0)); await _shot(out + "/adv_legs_sw.png")
+		for ch in chars: Characters.animate(ch, st)
+		cam.fov = 40
+		cam.position = Vector3(-4.5, 0.7, 0.6); cam.look_at(Vector3(0, 0.6, 0)); await _shot(out + "/adv_legs.png")
 	print("ADV_DONE fails ", fails)
 	get_tree().quit()

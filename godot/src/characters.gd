@@ -26,6 +26,7 @@ class Ch extends RefCounted:
 	var undead := false
 	var baked := false
 	var cutR = null # {часть: радиус культи}, если у модели он свой (AdvModels); иначе Gore.PIECE
+	var realH := 0.0 # рост в метрах (AdvModels): враг масштабируется к нему, а не к общим 0.66
 	var creature = null
 	var color = null
 	var len := 0.0
@@ -74,12 +75,14 @@ static func variantOf(type: String, v) -> Dictionary:
 	return t
 
 # Готовые модели для классов (proc — свои процедурные аниме-персонажи).
-# adv_* — мечник и маг из VRoid (AdvModels); их нет без папки assets/adventurers — тогда они не выбираются.
+# adv_* — авантюристы из VRoid (AdvModels): мечник, паладины и ассасины — бойцы ближнего боя,
+# маг — маг, паладинша ещё и жрица-целительница. Без файлов в assets/adventurers они не выбираются.
 const MODEL_POOL := {
-	"warrior": ["knight_a", "knight_b", "barb_a", "barb_b", "rogue_h", "q_soldier_f", "q_adv_m", "proc", "adv_swordsman", "adv_swordsman"],
+	"warrior": ["knight_a", "knight_b", "barb_a", "barb_b", "rogue_h", "q_soldier_f", "q_adv_m", "proc",
+		"adv_swordsman", "adv_paladin_m", "adv_paladin_f", "adv_assassin_m", "adv_assassin_f"],
 	"archer": ["rogue_a", "rogue_a", "q_medieval", "proc"],
 	"mage": ["mage_a", "mage_b", "q_witch", "proc", "adv_mage", "adv_mage"],
-	"priest": ["proc"],
+	"priest": ["proc", "adv_paladin_f"],
 }
 const RACE_W := [["human", 4.0], ["elf", 1.5], ["dwarf", 1.5], ["orc", 1.5], ["halfling", 1.2]]
 
