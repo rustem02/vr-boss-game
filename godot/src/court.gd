@@ -6,7 +6,7 @@ class_name Court
 extends RefCounted
 
 const BUTLER := "Скелет-дворецкий"
-const TABLE_POS := Vector3(5.2, 0, 15.0)   # стол войны — на балконе Казарм (координаты комнаты)
+const TABLE_POS := Vector3(0, 0, -0.6)   # стол войны — в центре Зала совета, в рунном круге (координаты комнаты)
 const MAP_W := 1.9                          # карта на круглой столешнице (радиус 1.25)
 const MAP_H := 1.24
 const MAP_Y := 0.992
@@ -73,7 +73,7 @@ var seals: Array = []       # [{grp, it}]
 var hintShown := false
 # тактический стол
 var table: G3
-var tableRoom = null   # комната, где стоит стол (Казармы)
+var tableRoom = null   # комната, где стоит стол (Зал совета)
 var mapCv: JsCanvas
 var pins := {}              # id -> {grp, head, dagger, it}
 var board: M3
@@ -98,9 +98,9 @@ func begin() -> void:
 	var g = game
 	g.hud.title("ВЛАДЫКА ТЬМЫ", "%s · %s" % [realm.dayTitle(), Realm.WEEKDAY_NOTE[realm.weekDay()]], 5)
 	if realm.day == 1 and realm.stats.visitors == 0:
-		g.hud.say(BUTLER, "Доброе утро, сир. Королевство ждёт вашей воли. Стол войны с картой — в Казармах, рычаг начинает приём.", 6)
+		g.hud.say(BUTLER, "Доброе утро, сир. Королевство ждёт вашей воли. Стол войны с картой — в Зале совета, рычаг начинает приём.", 6)
 	else:
-		g.hud.say(BUTLER, "С возвращением, сир. %s" % ("Сегодня осада — готовьтесь." if realm.weekDay() == 7 else "Доклад — на доске у стола войны в Казармах."), 5)
+		g.hud.say(BUTLER, "С возвращением, сир. %s" % ("Сегодня осада — готовьтесь." if realm.weekDay() == 7 else "Доклад — на доске у стола войны в Зале совета."), 5)
 	redrawAll()
 
 func setPhase(p: String) -> void:
@@ -164,8 +164,8 @@ func endCourt() -> void:
 	var g = game
 	g.world.openGate(false)
 	setPhase("council")
-	g.hud.title("Совет", "Приём окончен. Стол войны на балконе Казарм: коснись поселения — отряд уйдёт в набег ночью. Потом рычаг «Завершить день»", 5.5)
-	g.hud.say(BUTLER, "Генералы ждут приказов у карты в Казармах, сир.", 4)
+	g.hud.title("Совет", "Приём окончен. Стол войны — в Зале совета: коснись поселения — отряд уйдёт в набег ночью. Потом рычаг «Завершить день»", 5.5)
+	g.hud.say(BUTLER, "Генералы ждут приказов в Зале совета, сир.", 4)
 
 func nextVisitor() -> void:
 	if queue.is_empty():
@@ -683,7 +683,7 @@ func canOrder() -> bool:
 func buildTable() -> void:
 	var g = game
 	for X in g.castle.rooms:
-		if X.id == "barracks": tableRoom = X
+		if X.id == "council": tableRoom = X
 	var grp := G3.new("warTable")
 	grp.position = TABLE_POS
 	var entry: Vector3 = (tableRoom.entry - Vector3(tableRoom.cx, 0, tableRoom.cz)) if tableRoom != null else Arena.START
@@ -725,7 +725,7 @@ func buildTable() -> void:
 		cd.position = Vector3(0.18, MAP_Y - 0.02, 0.5 * MAP_H - 0.12); cd.rotation = Vector3(0.12, 0.6, 0.1)
 		grp.add_child(cd)
 	board = g.castle.makeSign("Владения", "", 1.5, 1.05, "dark", {"live": true, "size": 30, "titleSize": 46, "left": true, "px": 720})
-	board.position = Vector3(0, 2.15, -1.9); board.rotation.x = 0.08
+	board.position = Vector3(0, 2.95, -3.5); board.rotation.x = 0.06; board.scale = Vector3.ONE * 1.35
 	grp.add_child(board)
 	if tableRoom != null:
 		(tableRoom.group as Node3D).add_child(grp)

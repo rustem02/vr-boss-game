@@ -22,6 +22,7 @@ const RACES := {
 	"dwarf": {"name": "Гном", "sL": 0.62, "sB": 0.86, "wB": 1.32, "wL": 1.25, "sH": 1.06, "skins": [[240, 170, 130], [215, 150, 115]], "beard": true},
 	"orc": {"name": "Орк", "sL": 1.0, "sB": 1.1, "wB": 1.38, "wL": 1.2, "sH": 0.96, "skins": [[120, 170, 90], [100, 140, 80], [140, 150, 95]], "tusks": true},
 	"halfling": {"name": "Полурослик", "sL": 0.66, "sB": 0.78, "wB": 1.0, "wL": 1.0, "sH": 0.92, "skins": [[250, 205, 165], [220, 170, 130]]},
+	"demon": {"name": "Демон", "sL": 1.08, "sB": 1.0, "wB": 0.9, "wL": 0.9, "sH": 0.95, "skins": [[200, 122, 180], [180, 106, 164]], "ears": true},   # суккуб-генерал (не выпадает героям)
 }
 const BODY := ["hips", "torso", "armL", "armR", "foreL", "foreR", "weapon", "offhand"]
 const LEGS := ["legL", "legR", "shinL", "shinR"]

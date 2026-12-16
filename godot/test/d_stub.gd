@@ -49,6 +49,7 @@ class StubGame extends RefCounted:
 	var menu
 	var vrControls
 	var castle
+	var world = null
 	var gore
 	var destruct
 	var fx

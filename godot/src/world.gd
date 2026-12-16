@@ -52,7 +52,9 @@ const THRONE_Z := 12.0
 const DOOR_HW := 1.45
 
 ## Двери в комнаты: [сторона (+1 — справа, x > 0), z середины пролёта]
-const DOORS := {"bed": [1, 2.5], "forge": [1, -2.5], "cellar": [1, -7.5], "barracks": [1, -12.5], "gold": [-1, 2.5], "kitchen": [-1, -2.5], "trophy": [-1, -7.5]}
+const DOORS := {"bed": [1, 2.5], "forge": [1, -2.5], "cellar": [1, -7.5], "barracks": [1, -12.5], "gold": [-1, 2.5], "kitchen": [-1, -2.5], "trophy": [-1, -7.5],
+	"council": [-1, 7.5], "eye": [1, 7.5],
+	"village": [-1, -12.5], "kingdom": [-1, 12.5]}
 
 ## Препятствия на полу: [x0, x1, z0, z1, высота]. Выталкиваем только вперёд (−z) и вбок: сзади — стена за троном.
 static var SOLIDS: Array = _solids()
@@ -200,6 +202,15 @@ static func keepInN(p: Vector3, margin := 0.25, arenaMax := ARENA_R - 0.25) -> A
 		elif p.z < Z_GATE + pad: p.z = Z_GATE + pad; hit = Vector3(0, 0, -1)
 		return [p, hit]
 	if R is Dictionary and R.has("yard"): return _keepYard(R, p, margin)
+	if R is Dictionary and R.has("round"):
+		# круглая башня: по радиусу от центра
+		var rr: float = float(R.round) - margin
+		var d2 := Vector2(p.x - float(R.cx), p.z - float(R.cz))
+		if d2.length() > rr:
+			var n2 := d2.normalized()
+			p.x = float(R.cx) + n2.x * rr; p.z = float(R.cz) + n2.y * rr
+			hit = Vector3(n2.x, 0, n2.y)
+		return [p, hit]
 	var cx := _rv(R, "cx"); var cz := _rv(R, "cz")
 	var mxr := _rv(R, "hx") - margin; var mz := _rv(R, "hz") - margin
 	var dx := p.x - cx; var dz2 := p.z - cz
@@ -267,6 +278,17 @@ class World extends RefCounted:
 	var pillars: Array = []      # Vector3 — центры колонн (для брошенного оружия)
 	var braziers: Array = []     # {pos: Vector3, dead: bool}
 	var torches: Array = []      # {pos: Vector3, flame: Node3D}
+
+	## огни зала для шейдера окружения (WorldMat): жаровни; погасшая жаровня не светит
+	## + настроение зала: рассеянный свет слабее, своды тонут во мраке — огни и витражи читаются ярче
+	func useHallLights() -> void:
+		WorldMat.setScene(0.78, 0.5, 4.5, 12.0, 0.6)
+		var L := []
+		for b in braziers:
+			if not b.dead: L.append({"pos": b.pos + Vector3(0, 0.35, 0), "color": 0xa050ff, "energy": 2.6, "range": 6.0, "flicker": 1.0})
+		# алый отсвет трещин трона на помост и стены за ним
+		L.append({"pos": Vector3(0, DAIS_Y + 1.9, THRONE_Z - 2.8), "color": 0xff3a6a, "energy": 4.2, "range": 7.0, "flicker": 0.4})
+		WorldMat.setLights(L)
 	var rune: M3
 	var cup: Node3D   # кубок душ у трона: над ним вьются души
 	var gate: G3
@@ -317,11 +339,11 @@ class World extends RefCounted:
 
 	## освещение по времени суток Владыки: morning (багровый рассвет), court (день), council (сумерки), night
 	const TIMES := {
-		"morning": {"fog": 0x2a1420, "sky": 0xff9a8a, "ground": 0x3a2030, "hemi": 1.7, "dir": 0xffb090, "di": 1.6, "pl": 0xff6a50, "pi": 16.0},
-		"court": {"fog": 0x1a1c28, "sky": 0x9ea6c6, "ground": 0x2a2830, "hemi": 1.65, "dir": 0xfff0e4, "di": 1.45, "pl": 0xb060ff, "pi": 13.0},
-		"council": {"fog": 0x1c1026, "sky": 0xb48ae8, "ground": 0x281834, "hemi": 1.4, "dir": 0xff9ad0, "di": 1.1, "pl": 0xd060ff, "pi": 18.0},
-		"night": {"fog": 0x06060e, "sky": 0x4c4ca0, "ground": 0x12101e, "hemi": 0.9, "dir": 0x8090ff, "di": 0.5, "pl": 0xff7a30, "pi": 22.0},
-		"siege": {"fog": 0x200a0c, "sky": 0xff7a70, "ground": 0x301414, "hemi": 1.5, "dir": 0xffa080, "di": 1.5, "pl": 0xff3040, "pi": 20.0},
+		"morning": {"fog": 0x2a1420, "sky": 0xff9a8a, "ground": 0x3a2030, "hemi": 1.7, "dir": 0xffb090, "di": 1.6, "pl": 0xff6a50, "pi": 16.0, "shaft": 0xff9a7a, "sk": 1.0},
+		"court": {"fog": 0x1a1c28, "sky": 0x9ea6c6, "ground": 0x2a2830, "hemi": 1.65, "dir": 0xfff0e4, "di": 1.45, "pl": 0xb060ff, "pi": 13.0, "shaft": 0xd8d4ff, "sk": 0.8},
+		"council": {"fog": 0x1c1026, "sky": 0xb48ae8, "ground": 0x281834, "hemi": 1.4, "dir": 0xff9ad0, "di": 1.1, "pl": 0xd060ff, "pi": 18.0, "shaft": 0xff8ad8, "sk": 0.75},
+		"night": {"fog": 0x06060e, "sky": 0x4c4ca0, "ground": 0x12101e, "hemi": 0.9, "dir": 0x8090ff, "di": 0.5, "pl": 0xff7a30, "pi": 22.0, "shaft": 0x7088ff, "sk": 0.4},
+		"siege": {"fog": 0x200a0c, "sky": 0xff7a70, "ground": 0x301414, "hemi": 1.5, "dir": 0xffa080, "di": 1.5, "pl": 0xff3040, "pi": 20.0, "shaft": 0xff5a40, "sk": 0.85},
 	}
 	func setTime(k: String) -> void:
 		var T: Dictionary = TIMES.get(k, TIMES.court)
@@ -331,6 +353,7 @@ class World extends RefCounted:
 		Lights.directional(T.dir, T.di, Vector3(4, 10, 6))
 		lightCol = T.pl; lightBase = T.pi
 		Lights.point(0, Vector3(0, 4, -2), T.pl, T.pi, 20, 1.5)
+		GlowFX.setShafts(T.shaft, T.sk)
 
 
 # ---------- сборка зала ----------
@@ -538,8 +561,8 @@ static func buildWorld(scene: Node3D, fx) -> World:
 		var b := HallKit.mesh("hall_brazier_bowl", 0.015); b.position = p + Vector3(0, 0.45, 0); hall.add_child(b)
 		var fire := {"pos": p + Vector3(0, 0.82, 0), "dead": false}
 		W.braziers.append(fire)
-		var out := func(_b): fire.dead = true
-		var relit := func(_b): fire.dead = false
+		var out := func(_b): fire.dead = true; W.useHallLights()
+		var relit := func(_b): fire.dead = false; W.useHallLights()
 		W.breakables.append({"mesh": b, "mat": "metal", "hp": 60, "onBreak": out, "onReset": relit})
 		W.breakables.append({"mesh": st, "mat": "metal", "hp": 50, "falls": [{"mesh": b, "mat": "metal", "groundY": 0.15}], "onBreak": out, "onReset": relit})
 
@@ -553,6 +576,19 @@ static func buildWorld(scene: Node3D, fx) -> World:
 		fl.position = fp; hall.add_child(fl)
 		W.torches.append({"pos": fp, "flame": fl})
 	HallKit.multi(hall, "hall_torch", tXf, 0.015)
+	W.useHallLights()
+
+	# ---- атмосфера: ореолы огня (имитация свечения) и лучи из витражей ----
+	var halos := []
+	for b in W.braziers: halos.append({"pos": b.pos + Vector3(0, 0.25, 0), "color": 0xa050ff, "size": 1.7, "k": 0.55, "flicker": 1.0})
+	for T in W.torches: halos.append({"pos": T.pos + Vector3(0, 0.12, 0), "color": 0xff8a30, "size": 0.9, "k": 0.6, "flicker": 1.0})
+	GlowFX.halos(hall, halos, "HallHalos")
+	var sh := []
+	for x in [-2.7, 0.0, 2.7]:   # три окна над троном: лучи падают на трон и помост
+		sh.append({"from": Vector3(x, 14.2 if x != 0.0 else 14.8, Z_END - 0.3), "dir": Vector3(-x * 0.04, -0.82, -0.57), "len": 15.0, "width": 1.5 if x != 0.0 else 1.9, "color": 0xe8c8ff, "k": 0.26})
+	for bz in BAY_Z:             # окна правого бокового нефа: свет наискось через неф
+		sh.append({"from": Vector3(AISLE_X + 0.2, AW_SILL + 2.2, bz), "dir": Vector3(-0.78, -0.58, -0.22), "len": 11.0, "width": 1.4, "color": 0xffffff, "k": 0.3})
+	GlowFX.shafts(hall, sh, "HallShafts")
 
 	# ---- ворота: стрельчатый портал, створки на петлях, череп-замок ----
 	var gate := G3.new(); gate.name = "Gate"

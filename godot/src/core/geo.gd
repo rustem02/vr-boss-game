@@ -13,6 +13,10 @@ var userData := {}
 var _mesh: ArrayMesh = null
 var _smooth: Geo = null
 var _aabb_cache = null
+var _tri: TriangleMesh = null          # дерево треугольников для луча (C++ BVH), строится при первом попадании
+var _faces := PackedVector3Array()     # те же треугольники подряд — нормаль грани по face_index
+var _meshOk := false                   # _mesh собран из текущих массивов (после apply() — уже нет)
+var _triFlip := false                  # грани взяты из меша: там обход обратный (_fill меняет местами 2-ю и 3-ю вершины)
 
 func count() -> int: return pos.size()
 
@@ -508,7 +512,29 @@ func bounding_radius() -> float:
 	return sqrt(r)
 
 func _dirty_all() -> void:
-	_smooth = null; _aabb_cache = null
+	_smooth = null; _aabb_cache = null; _tri = null; _faces = PackedVector3Array(); _meshOk = false
+
+## Дерево треугольников для быстрого луча (точка удара, след): вместо перебора всех граней в GDScript —
+## BVH на C++, строится один раз на геометрию. null — граней нет.
+func tri() -> TriangleMesh:
+	if _tri != null: return _tri
+	if _mesh != null and _meshOk:   # меш уже на GPU-стороне: грани и дерево собирает C++ без цикла в GDScript
+		var tm := _mesh.generate_triangle_mesh()
+		if tm != null:
+			_tri = tm; _faces = tm.get_faces(); _triFlip = true
+			return _tri
+	var f: PackedVector3Array
+	if idx.is_empty():
+		f = pos.slice(0, pos.size() - pos.size() % 3)
+	else:
+		var n := idx.size() - idx.size() % 3
+		f.resize(n)
+		for i in n: f[i] = pos[idx[i]]
+	if f.is_empty(): return null
+	var t := TriangleMesh.new()
+	if not t.create_from_faces(f): return null
+	_tri = t; _faces = f; _triFlip = false
+	return _tri
 
 ## Пересобрать меш после изменения массивов (тот же ArrayMesh, узлы обновятся сами).
 func commit() -> void:
@@ -549,3 +575,4 @@ func _fill(m: ArrayMesh) -> void:
 			ix[i] = idx[i]; ix[i + 1] = idx[i + 2]; ix[i + 2] = idx[i + 1]
 	arr[Mesh.ARRAY_INDEX] = ix
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, fmt)
+	if m == _mesh: _meshOk = true

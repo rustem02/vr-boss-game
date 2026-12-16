@@ -4,11 +4,21 @@
 import bpy, bmesh, math, random, sys
 from mathutils import Vector
 
-def C(h, k=1.0):
+# Материал грани (для шейдера WorldMat в игре): кодируется в альфе цвета вершины, a = 0.40 + 0.05·id.
+# Без материала (m=None) — альфа 1: в игре берётся материал по умолчанию (камень; у обломков — по типу Destruct).
+M_STONE, M_WOOD, M_IRON, M_CLOTH, M_BONE, M_LEATHER, M_FUR, M_GEM, M_GROUND, M_GOLD, M_PAPER, M_STRAW = range(12)
+
+
+def C(h, k=1.0, m=None):
     def f(c):
         c /= 255.0
         return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-    return (f((h >> 16) & 255) * k, f((h >> 8) & 255) * k, f(h & 255) * k, 1.0)
+    return (f((h >> 16) & 255) * k, f((h >> 8) & 255) * k, f(h & 255) * k, 1.0 if m is None else 0.40 + 0.05 * m)
+
+
+def mat(c, m):
+    """Тот же цвет с другим материалом."""
+    return (c[0], c[1], c[2], 0.40 + 0.05 * m)
 
 
 def kmul(c, k):
@@ -16,7 +26,8 @@ def kmul(c, k):
 
 
 def cmix(a, b, t):
-    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t)
+    """Смешение цветов; материал (альфа) — не смешивается, берётся у ближнего."""
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] if t < 0.5 else b[3])
 
 
 def G(h, k=1.0):
@@ -35,16 +46,16 @@ def smooth(e0, e1, x):
 
 
 # холодный серо-синий камень, как на референсе
-ST = C(0x5f6474)
-ST_HI = C(0x7f8598)
-ST_LT = C(0x9aa0b4)
-ST_MD = C(0x6b7082)
-ST_DK = C(0x3d414e)
-ST_DD = C(0x23252e)
-FLOOR = C(0x585b66)
-PATH = C(0x6a6e7b)
-BAND = C(0x474b58)
-WEB = C(0x464a58)
+ST = C(0x5f6474, m=M_STONE)
+ST_HI = C(0x7f8598, m=M_STONE)
+ST_LT = C(0x9aa0b4, m=M_STONE)
+ST_MD = C(0x6b7082, m=M_STONE)
+ST_DK = C(0x3d414e, m=M_STONE)
+ST_DD = C(0x23252e, m=M_STONE)
+FLOOR = C(0x585b66, m=M_STONE)
+PATH = C(0x6a6e7b, m=M_STONE)
+BAND = C(0x474b58, m=M_STONE)
+WEB = C(0x464a58, m=M_STONE)
 
 
 V = lambda x, y, z: Vector((x, y, z))
