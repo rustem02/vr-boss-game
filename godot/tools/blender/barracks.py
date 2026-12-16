@@ -24,15 +24,15 @@ BAR_X = -10.5                  # фасад казарм (смотрит на +X
 GATE_HW = 2.6                  # проём ворот
 TOWER_X = 5.4                  # надвратные башни (центр по X)
 
-SK, SK_HI, SK_LT, SK_DK, SK_DD = C(0x50525e), C(0x6c6e7c), C(0x868898), C(0x33343c), C(0x1c1c22)
-MUD, MUD_HI, MUD_DK = C(0x5e5246), C(0x6e6050), C(0x4a4036)
-COB, COB_HI = C(0x6c6a72), C(0x84828c)
-WOOD, WOOD_HI, WOOD_DK = C(0x5a3c24), C(0x76523a), C(0x3a2616)
-IRON, IRON_HI = C(0x2e2c34), C(0x4c4a56)
-STRAW, STRAW_HI = C(0xc8a258), C(0xe2c278)
+SK, SK_HI, SK_LT, SK_DK, SK_DD = C(0x50525e, m=M_STONE), C(0x6c6e7c, m=M_STONE), C(0x868898, m=M_STONE), C(0x33343c, m=M_STONE), C(0x1c1c22, m=M_STONE)
+MUD, MUD_HI, MUD_DK = C(0x5e5246, m=M_GROUND), C(0x6e6050, m=M_GROUND), C(0x4a4036, m=M_GROUND)
+COB, COB_HI = C(0x6c6a72, m=M_STONE), C(0x84828c, m=M_STONE)
+WOOD, WOOD_HI, WOOD_DK = C(0x5a3c24, m=M_WOOD), C(0x76523a, m=M_WOOD), C(0x3a2616, m=M_WOOD)
+IRON, IRON_HI = C(0x2e2c34, m=M_IRON), C(0x4c4a56, m=M_IRON)
+STRAW, STRAW_HI = C(0xc8a258, m=M_STRAW), C(0xe2c278, m=M_STRAW)
 CLOTH_R, CLOTH_R2 = C(0x8a2a2a), C(0x6a1e1e)
 G_GREEN, G_ORNG, G_ORNG_HI = G(0x50ff70), G(0xff7a20), G(0xffd070)
-ROCK, ROCK_HI, ROCK_DK = C(0x3c3e4c), C(0x535666), C(0x272832)
+ROCK, ROCK_HI, ROCK_DK = C(0x3c3e4c, m=M_STONE), C(0x535666, m=M_STONE), C(0x272832, m=M_STONE)
 
 
 def merlons(mb, axis, fixed, a0, a1, y, out, h=0.8, w=0.7, gap=0.55, t=0.55, col=SK, hi=SK_HI):

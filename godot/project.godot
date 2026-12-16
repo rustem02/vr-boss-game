@@ -30,6 +30,8 @@ environment/defaults/default_clear_color=Color(0.051, 0.027, 0.086, 1)
 [xr]
 
 openxr/enabled=true
+openxr/startup_alert=false
+openxr/extensions/hand_tracking=false
 openxr/foveation_level=2
 openxr/foveation_dynamic=true
 shaders/enabled=true

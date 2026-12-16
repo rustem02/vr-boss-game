@@ -69,10 +69,11 @@ static func markMats() -> Dictionary:
 	return MARK
 
 static var matCache := {}
-static func shardMat(type: String) -> ToonMat:
+## материал граней по умолчанию для обломков (у мешей из Blender он записан в самих вершинах)
+const SHARD_SURF := {"wood": WorldMat.WOOD, "stone": WorldMat.STONE, "metal": WorldMat.IRON, "crystal": WorldMat.GEM, "bone": WorldMat.BONE, "glass": WorldMat.GEM, "cloth": WorldMat.CLOTH}
+static func shardMat(type: String) -> WorldMat:
 	if matCache.has(type): return matCache[type]
-	var m := Toon.vcToon()
-	if MATS[type].get("glow", false): m.emissive = T3.col(0x5018a0)
+	var m := WorldMat.new(SHARD_SURF.get(type, WorldMat.STONE), T3.col(0x5018a0) if MATS[type].get("glow", false) else Color(0, 0, 0))
 	matCache[type] = m
 	return m
 
@@ -226,10 +227,13 @@ static func prepGeo(mesh: Node3D) -> Dictionary:
 ## Порт THREE.DecalGeometry: треугольники меша, обрезанные коробкой проектора (позиция + ориентация, размер),
 ## UV по проекции. Результат — Geo в МИРОВЫХ координатах (pos, nrm, uv), без индексов.
 static func decalGeometry(mesh: Node3D, position: Vector3, orientation: Basis, size: Vector3) -> Geo:
-	var out := Geo.new()
 	var g = mesh.get("geometry")
-	if not (g is Geo) or g.pos.is_empty(): return out
-	var mw := T3.world_xf(mesh)
+	if not (g is Geo) or g.pos.is_empty(): return Geo.new()
+	return decalGeo(g, T3.world_xf(mesh), position, orientation, size)
+
+## То же без узлов сцены (можно в потоке): g — геометрия меша, mw — его мировая матрица
+static func decalGeo(g: Geo, mw: Transform3D, position: Vector3, orientation: Basis, size: Vector3) -> Geo:
+	var out := Geo.new()
 	var proj := Transform3D(orientation, position)
 	var to_p := proj.affine_inverse() * mw
 	var hs := size * 0.5
@@ -482,7 +486,7 @@ func addGrid(o: Dictionary) -> Dictionary:
 	var G := {"inst": inst, "mm": mm, "geo": geo, "material": material, "matName": o.get("matName") if o.get("matName") else "stone",
 		"hp": o.get("hp"), "color": T3.col(o.get("color", 0xffffff)), "items": [], "size": [size.x, size.y, size.z],
 		"outline": float(o.outline) if o.get("outline") != null else 0.03, "tag": o.get("tag") if o.get("tag") else "grid",
-		"ol": null, "olmm": null, "gi": grids.size()}
+		"ol": null, "olmm": null, "gi": grids.size(), "onBreak": o.get("onBreak"), "onReset": o.get("onReset")}
 	inst.name = "Grid_" + str(G.tag)
 	for i in items.size():
 		var it = items[i]
@@ -512,14 +516,20 @@ func addGrid(o: Dictionary) -> Dictionary:
 	return G
 
 ## будит плиты, которых коснулось попадание: test(item) -> точка или null
+## сетки скрытых комнат не проверяем: удар там невозможен, а элементов сотни (дома, деревья видов с утёса)
+static func _gridOn(G: Dictionary) -> bool:
+	return (G.inst as Node3D).is_visible_in_tree()
+
 func wake(test: Callable) -> void:
 	for G in grids:
+		if not _gridOn(G): continue
 		for it in G.items:
 			if not it.live: continue
 			if test.call(it) != null: materialize(it)
 
 func _wake_seg(a: Vector3, b: Vector3, rad: float) -> void:
 	for G in grids:
+		if not _gridOn(G): continue
 		for it in G.items:
 			if not it.live: continue
 			var q := _segP(a, b, it.c)
@@ -527,6 +537,7 @@ func _wake_seg(a: Vector3, b: Vector3, rad: float) -> void:
 
 func _wake_sphere(p: Vector3, r: float) -> void:
 	for G in grids:
+		if not _gridOn(G): continue
 		for it in G.items:
 			if not it.live: continue
 			if (it.c as Vector3).distance_to(p) < it.r + r and boxDist(it, p) < r: materialize(it)
@@ -544,8 +555,8 @@ func materialize(it: Dictionary) -> Dictionary:
 		mesh.add_child(o)
 	mesh.position = it.c; mesh.quaternion = it.q
 	T3.add(game.scene, mesh)
-	var B := add(mesh, {"mat": G.matName, "hp": G.hp, "data": G.data, "box": true, "grid": it})
-	B.onReset = null
+	var B := add(mesh, {"mat": G.matName, "hp": G.hp, "data": G.data, "box": true, "grid": it, "onBreak": G.get("onBreak")})
+	B.onReset = G.get("onReset")
 	return B
 
 # Удар оружием. Возвращает true, если что-то задели.
@@ -600,6 +611,7 @@ func blast(center: Vector3, radius: float, dmg: float, o := {}) -> void:
 	var fo = o.get("falloff")
 	var force = o.get("force")
 	var om = o.get("objMult")
+	var marks := 0   # следы гари — не больше трёх на взрыв: проекция на меш дорогая, а глаз всё равно видит пятно
 	for B in list.duplicate():
 		if not hittable(B): continue
 		var c := worldCenter(B)
@@ -609,10 +621,12 @@ func blast(center: Vector3, radius: float, dmg: float, o := {}) -> void:
 		var dir := c - center
 		if dir.length_squared() < 1e-4: dir = Vector3(0, 1, 0)
 		dir = dir.normalized()
-		if src != "roar" and dmg >= 12 and surface(B, c - dir * (B.r * 2), -dir): mark(B, surf, "scorch", dir, minf(1.1, 0.3 + dmg * 0.008))
 		B.hp -= dmg * k * (float(om) if om != null else 1.2)
 		if B.hp <= 0: shatter(B, c - dir * (B.r * 0.6), dir, 3 + dmg * 0.05 + (float(force) if force else 0.0) * 0.3)
 		else:
+			# след — только на уцелевшем (на разлетающемся он пропадёт вместе с ним)
+			if src != "roar" and dmg >= 12 and marks < 3 and surface(B, c - dir * (B.r * 2), -dir):
+				mark(B, surf, "scorch", dir, minf(1.1, 0.3 + dmg * 0.008)); marks += 1
 			dir.y = maxf(dir.y, 0.3)
 			nudge(B, dir.normalized(), (float(force) if force else 3.0) * k)
 
@@ -706,10 +720,43 @@ func mark(B, sp, kind: String, dirW: Vector3, size: float) -> void:
 	var s := minf(size, B.r * 1.3)
 	var sz := Vector3(s * 1.7, s * 0.3, minf(0.35, s)) if kind == "slash" else Vector3(s, s, minf(0.35, s * 0.8))
 	if x.length_squared() < 0.5 or sz.x <= 0 or sz.y <= 0 or sz.z <= 0: return
-	var geo := decalGeometry(m, sp.p, Basis(x, y, n), sz)
+	var src = m.get("geometry")
+	if not (src is Geo) or src.pos.is_empty(): return
+	var mw := T3.world_xf(m)
+	var tris: int = (src.idx.size() if not src.idx.is_empty() else src.pos.size()) / 3
+	if not threaded or tris < MARK_SYNC_TRIS:   # мелкая вещь — сразу
+		var geo := decalGeo(src, mw, sp.p, Basis(x, y, n), sz)
+		if geo.pos.size() < 3: return
+		geo.apply(mw.affine_inverse())
+		attachMark(B, m, geo, kind)
+		return
+	# плотная модель (трон, статуя): обрезка граней по коробке следа — в потоке, след появится кадром позже
+	var job := {"g": src, "mw": mw, "p": sp.p, "o": Basis(x, y, n), "sz": sz, "out": null}
+	markJobs.append([WorkerThreadPool.add_task(_markWork.bind(job), false, "decal"), job, B, m, kind, _markGen])
+
+const MARK_SYNC_TRIS := 300
+var markJobs := []   # [[task_id, job, B, mesh, kind, gen]]
+var _markGen := 0    # reset() поднимает: следы, посчитанные до новой игры, не приклеиваются
+
+static func _markWork(job: Dictionary) -> void:
+	var geo := decalGeo(job.g, job.mw, job.p, job.o, job.sz)
 	if geo.pos.size() < 3: return
-	geo.apply(T3.world_xf(m).affine_inverse())
-	attachMark(B, m, geo, kind)
+	geo.apply((job.mw as Transform3D).affine_inverse())
+	job.out = geo
+
+func _pumpMarks(all := false) -> void:
+	var i := 0
+	while i < markJobs.size():
+		var MJ: Array = markJobs[i]
+		if not all and not WorkerThreadPool.is_task_completed(MJ[0]):
+			i += 1; continue
+		WorkerThreadPool.wait_for_task_completion(MJ[0])
+		markJobs.remove_at(i)
+		var geo = MJ[1].out
+		var m = MJ[3]
+		if geo == null or MJ[5] != _markGen or not is_instance_valid(m) or not m.is_inside_tree() or not m.visible: continue
+		if MJ[2] != null and (MJ[2].get("broken", false) or MJ[2].get("pending", false)): continue
+		attachMark(MJ[2], m, geo, MJ[4])
 
 func attachMark(B, parent: Node3D, geo: Geo, kind: String) -> M3:
 	var c := geo.aabb().get_center()
@@ -933,6 +980,7 @@ func _pumpJobs() -> void:
 
 ## Сразу дождаться и выпустить все задания (тесты, смена сцены)
 func flushJobs() -> void:
+	_pumpMarks(true)
 	for J in jobs: WorkerThreadPool.wait_for_task_completion(J[0])
 	for J in jobs:
 		if _cancel.has(J[0]): _cancel.erase(J[0])
@@ -1080,6 +1128,7 @@ func drop(F) -> void:
 
 func update(dt: float) -> void:
 	now += dt
+	if not markJobs.is_empty(): _pumpMarks()
 	if not jobs.is_empty() or not ready.is_empty():
 		var t0 := Time.get_ticks_usec()
 		_pumpJobs()
@@ -1113,6 +1162,7 @@ func update(dt: float) -> void:
 
 # при новой игре всё восстанавливается
 func reset() -> void:
+	_markGen += 1
 	for J in jobs:
 		_cancel[J[0]] = true
 		J[2].B.erase("pending")

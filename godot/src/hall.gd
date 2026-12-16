@@ -5,8 +5,10 @@ class_name HallKit
 extends RefCounted
 
 const PATH := "res://assets/hall/throne_hall.glb"
-## Все наборы модулей: зал (hall_*), предметы (prop_*, tools/blender/props.py), казарма (bk_*, tools/blender/barracks.py)
-const PATHS := ["res://assets/hall/throne_hall.glb", "res://assets/props/props.glb", "res://assets/barracks/barracks.glb"]
+## Все наборы модулей: зал (hall_*), предметы (prop_*, tools/blender/props.py), казарма (bk_*, tools/blender/barracks.py),
+## комнаты замка (rm_*, tools/blender/rooms.py), виды с утёса (vl_*, kg_*, vs_*, tools/blender/vista.py)
+const PATHS := ["res://assets/hall/throne_hall.glb", "res://assets/props/props.glb", "res://assets/barracks/barracks.glb", "res://assets/rooms/rooms.glb",
+	"res://assets/vista/vista.glb"]
 
 static var _geo := {}
 static var _mats := {}
@@ -35,12 +37,10 @@ static func has(name: String) -> bool:
 	if _geo.is_empty(): _load()
 	return _geo.has(name)
 
-## Освещаемый тун-материал с цветом вершин (общий на весь зал)
-## Грани с альфой цвета вершины < 1 светятся своим цветом (руны, трещины трона, глаза черепов) — в том же материале,
-## поэтому срез и обломки сохраняют свечение.
-const GLOW_FRAG := "c = mix(c, base * 1.15, clamp(1.0 - v_col.a, 0.0, 1.0));"
-static func lit() -> ToonMat:
-	if not _mats.has("lit"): _mats["lit"] = ToonMat.new({"vertexColors": true, "inject": {"fragment": GLOW_FRAG}})
+## Освещаемый материал окружения (общий на все наборы): аниме-свет, детали материалов, огни локации — см. WorldMat.
+## Материал и свечение грани закодированы в альфе цвета вершины, поэтому срез и обломки их сохраняют.
+static func lit() -> WorldMat:
+	if not _mats.has("lit"): _mats["lit"] = WorldMat.new()
 	return _mats["lit"]
 
 ## Без освещения — витражи, руны, самоцветы: светятся своими цветами

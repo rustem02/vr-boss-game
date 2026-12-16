@@ -178,6 +178,31 @@ static func _ray_mesh(m: M3, origin: Vector3, dir: Vector3, far: float, near: fl
 	var ld := inv.basis * dir
 	var bb := g.aabb().grow(1e-4)
 	if not bb.has_point(lo) and bb.intersects_ray(lo, ld) == null: return
+	var tm := g.tri()
+	if tm != null:
+		# BVH: ближайшая грань от начала луча (с отступом near), нормаль — как у перебора: (b - a) × (c - a)
+		var lb := lo if near <= 0.0 else inv * (origin + dir * near)
+		var r: Dictionary = tm.intersect_ray(lb, ld)
+		if r.is_empty(): return
+		var wp: Vector3 = xf * (r.position as Vector3)
+		var dist := origin.distance_to(wp)
+		if dist > far: return
+		var fi: int = int(r.face_index) * 3
+		var nn: Vector3 = r.normal
+		if fi + 2 < g._faces.size():
+			nn = (g._faces[fi + 1] - g._faces[fi]).cross(g._faces[fi + 2] - g._faces[fi]).normalized()
+			if g._triFlip: nn = -nn
+		hits.append({"distance": dist, "point": wp, "normal": nn, "face": {"normal": nn}, "object": m})
+		return
+	_ray_mesh_bf(m, origin, dir, far, near, hits)
+
+## Перебор всех граней (запасной путь, когда дерево не построилось)
+static func _ray_mesh_bf(m: M3, origin: Vector3, dir: Vector3, far: float, near: float, hits: Array) -> void:
+	var g: Geo = m.geometry
+	var xf := world_xf(m)
+	var inv := xf.affine_inverse()
+	var lo := inv * origin
+	var ld := inv.basis * dir
 	var best := INF; var bn := Vector3.ZERO; var bp := Vector3.ZERO
 	var n := g.idx.size() if not g.idx.is_empty() else g.pos.size()
 	for f in range(0, n - 2, 3):

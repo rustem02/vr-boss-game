@@ -154,6 +154,9 @@ class PlayerShots extends RefCounted:
 	func _init(g) -> void: game = g
 	func add(s: Dictionary) -> Dictionary:
 		Magic._shot_defaults(s)
+		# вид с утёса: до деревни внизу десятки метров — снаряд летит втрое дольше
+		var C = game.get("castle")
+		if C != null and C.room != null and C.room.has("vista"): s.life = float(s.life) * 3.0
 		s["hitSet"] = {}; s["t"] = 0.0
 		T3.add(game.scene, s.mesh); list.append(s)
 		return s
@@ -216,14 +219,31 @@ static func aoe(game, center: Vector3, radius: float, dmg: float, force := 4.0, 
 			game.hitEnemy(e, dmg * ((1 - 0.5 * d / radius) if opts.get("falloff", false) else 1.0), v, force, _o({"src": src if src else "aoe", "lift": opts.get("lift"), "stun": opts.get("stun"), "quiet": true}))
 
 ## Точка на земле по лучу (или в 8 м впереди)
+## Точка на полу, куда смотрит луч. Пол — Arena.floorY (помост, ступени, плац казарм, дно долины под утёсом):
+## если луч уходит за край уступа, целимся в то, что внизу (на видах с утёса — в 5 раз дальше).
 static func groundPoint(origin: Vector3, dir: Vector3, mx := 16.0) -> Vector3:
+	var C = _castle()
+	if C != null and C.room != null and C.room.has("vista"): mx *= 5.0
 	if dir.y < -0.05:
 		var t := -origin.y / dir.y
+		var p := origin + dir * t
+		var fy := Arena.floorY(p.x, p.z)
+		if fy < -0.5:
+			t = (fy - origin.y) / dir.y; p = origin + dir * t
+			fy = Arena.floorY(p.x, p.z)
 		if t < mx:
-			var p := origin + dir * t; p.y = 0; return p
+			p.y = fy; return p
 	var flat := Vector3(dir.x, 0, dir.z).normalized()
-	var q := origin + flat * 8; q.y = 0
+	var q := origin + flat * 8; q.y = Arena.floorY(q.x, q.z)
 	return q
+
+static func _castle():
+	var ml = Engine.get_main_loop()
+	if not (ml is SceneTree): return null
+	for n in (ml as SceneTree).root.get_children():
+		var c = n.get("castle")
+		if c != null: return c
+	return null
 
 # ================= Заклинания =================
 static func castSpell(game, id: String, origin: Vector3, dir: Vector3, power := 1.0) -> void:
@@ -243,7 +263,7 @@ static func castSpell(game, id: String, origin: Vector3, dir: Vector3, power := 
 				halo.scale = Vector3.ONE * (1.6 + sin(s.t * 30) * 0.3)
 				P.spawn(s.mesh.position, _rv(), PURPLE, 0.3, 0.4),
 			"explode": func(s):
-				var c: Vector3 = s.mesh.position; c.y = maxf(c.y, 0.3)
+				var c: Vector3 = s.mesh.position; c.y = maxf(c.y, Arena.floorY(c.x, c.z) + 0.3)
 				Vfx.explosion(fx, c, 1.6 * sz, {"sparks": 45, "height": 3})
 				aoe(game, c, 2.2 * sz, 40 * mult, 5, {"src": "orb", "falloff": true, "lift": 3})
 				game.sfx.boom()})
@@ -294,7 +314,7 @@ static func castSpell(game, id: String, origin: Vector3, dir: Vector3, power := 
 				for sp in grp.get_children():
 					var s: float = sp.userData.s * ((k / 0.12) if k < 0.12 else ((1 - k) / 0.25 if k > 0.75 else 1.0))
 					sp.scale = Vector3.ONE * maxf(1e-4, s), func(): pass)
-			P.burst(Vector3(gp.x, 0.3, gp.z), 40, PURPLE, 5, 0.25, 0.6, {"star": true, "up": 1.5})
+			P.burst(gp + Vector3(0, 0.3, 0), 40, PURPLE, 5, 0.25, 0.6, {"star": true, "up": 1.5})
 			aoe(game, gp, 2.0 * sz, 50 * mult, 1.5, {"src": "spikes", "lift": 7, "stun": 1})
 			game.sfx.boom())
 	elif id == "shards":
@@ -346,7 +366,7 @@ static func castSpell(game, id: String, origin: Vector3, dir: Vector3, power := 
 				"onHit": func(_s, e): yank(game, e, 10 * mult)})
 		if _has(game.sfx, "whoosh"): game.sfx.whoosh()
 	elif id == "hole":
-		var gp := groundPoint(origin, dir); gp.y = 0.9
+		var gp := groundPoint(origin, dir); gp.y += 0.9
 		var grp := G3.new(); grp.position = gp
 		var core := M3.new(R.holeCore, BasicMat.new({"color": 0x000000}))
 		var rim := M3.new(R.holeRim, BasicMat.new({"color": PURPLE, "transparent": true, "opacity": 0.6, "additive": true, "side": T3.BACK, "depthWrite": false}))
@@ -361,7 +381,7 @@ static func castSpell(game, id: String, origin: Vector3, dir: Vector3, power := 
 			grp.scale = Vector3.ONE * (maxf(0.01, 1 - (k - 0.9) * 10) if k > 0.9 else maxf(1e-4, s))
 			for i in 3:
 				var a := randf() * 6.28; var r := 3 + randf() * 2
-				var p := Vector3(gp.x + cos(a) * r, 0.2 + randf() * 2, gp.z + sin(a) * r)
+				var p := Vector3(gp.x + cos(a) * r, gp.y - 0.7 + randf() * 2, gp.z + sin(a) * r)
 				P.spawn(p, (gp - p) * 1.5, 0xffffff if randf() < 0.3 else PURPLE, 0.2, 0.6, {"drag": 0})
 			st.tick += dt
 			for e in game.targets():
@@ -376,7 +396,7 @@ static func castSpell(game, id: String, origin: Vector3, dir: Vector3, power := 
 				aoe(game, gp, 1.6, 10 * mult, 0.5, {"src": "hole", "lift": 1.5, "stun": 0.5})
 			if k > 0.98 and not st.boomed:
 				st.boomed = true
-				Vfx.explosion(fx, Vector3(gp.x, 0.6, gp.z), 3, {"sparks": 70, "height": 7, "life": 0.7})
+				Vfx.explosion(fx, gp - Vector3(0, 0.3, 0), 3, {"sparks": 70, "height": 7, "life": 0.7})
 				fx.screenFlash(0xa040ff, 0.25, 3)
 				aoe(game, gp, 3.2, 60 * mult, 7, {"src": "hole", "lift": 5})
 				game.sfx.boom(), func(): pass)
@@ -452,7 +472,8 @@ static func weaponSkill(game, def, origin: Vector3, dir: Vector3, player, h := "
 		game.shots.add({"kind": "spear", "mesh": m, "vel": v, "life": 0.9, "radius": 0.35, "dmg": 55 * mult, "pierce": true, "force": 6,
 			"update": func(s, dt):
 				s.mesh.position += s.vel * dt
-				if s.mesh.position.y < 0.3: s.mesh.position.y = 0.3
+				var fy := Arena.floorY(s.mesh.position.x, s.mesh.position.z) + 0.3
+				if s.mesh.position.y < fy: s.mesh.position.y = fy
 				for i in 2: P.spawn(s.mesh.position, _rv(2.0), 0xffffff if i else PURPLE, 0.25, 0.35, {"star": i != 0})})
 		fx.bolt([origin, origin + dir * 3], 0xc080ff, 0.03, 0.15)
 
@@ -603,7 +624,7 @@ static func castBig(game, kind: String, getAim: Callable, power := 1.0) -> void:
 					P.spawn(m.position, Vector3(0, 2, 0), PURPLE if randf() < 0.5 else PURPLE_HOT, 0.3, 0.4)
 					if k >= 1 and not st.done:
 						st.done = true
-						Vfx.explosion(fx, Vector3(at.x, 0.4, at.z), 1.6, {"sparks": 26, "height": 4, "life": 0.45})
+						Vfx.explosion(fx, at + Vector3(0, 0.4, 0), 1.6, {"sparks": 26, "height": 4, "life": 0.45})
 						aoe(game, at, 1.7, 34 * mult, 4, {"src": "meteor", "lift": 5, "stun": 0.8, "falloff": true})
 						game.sfx.boom(); game.shake(0.12), func(): pass))
 	elif kind == "nova":

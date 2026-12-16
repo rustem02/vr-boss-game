@@ -19,11 +19,16 @@ const VIEWS := [
 	{"n": "4_aisle", "p": Vector3(-3.6, 1.7, 1.5), "look": Vector3(-10.2, 4.5, -5.5)},
 	{"n": "5_boss_view", "p": Vector3(0, 1.7, 4.5), "look": Vector3(0, 2.4, -10)},
 	{"n": "6_stairs", "p": Vector3(2.4, 1.7, 3.2), "look": Vector3(0, 1.6, 10.5)},
+	{"n": "7_throne", "p": Vector3(0, 3.4, 6.2), "look": Vector3(0, 3.6, 12.0)},
+	{"n": "8_throne_34", "p": Vector3(-3.2, 3.0, 7.6), "look": Vector3(0, 3.2, 12.2)},
 ]
+
+var only := ""   # третий аргумент: снять только виды, в имени которых есть эта подстрока
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0: prefix = args[0]
+	if args.size() > 2: only = args[2]
 	g = load("res://main.tscn").instantiate()
 	root.add_child(g)
 
@@ -60,6 +65,9 @@ func _process(d: float) -> bool:
 	elif step <= VIEWS.size() * 2:
 		var vi := (step - 1) / 2
 		var V: Dictionary = VIEWS[vi]
+		if only != "" and not (V.n as String).contains(only):
+			step += 2; t = 0
+			return false
 		if step % 2 == 1:
 			look(V.p, V.look)
 			step += 1; t = 0

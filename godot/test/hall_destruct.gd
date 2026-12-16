@@ -128,9 +128,8 @@ func _step(d: float) -> bool:
 				# 5. взрыв под сводом
 				timed("blast vault", func(): D.blast(Vector3(4, Arena.ceilY(4, 3) - 0.8, 3), 3.0, 120.0, {"force": 4}))
 				# 6. по полу и помосту — следы
-				timed("floor marks", func():
-					D.blast(Vector3(0, 1.0, 9.6), 1.5, 30.0, {})
-					D.blast(Vector3(3, 0.1, -3), 1.5, 30.0, {"crater": 1.2}))
+				timed("blast at throne", func(): D.blast(Vector3(0, 1.0, 9.6), 1.5, 30.0, {}))
+				timed("floor crater", func(): D.blast(Vector3(3, 0.1, -3), 1.5, 30.0, {"crater": 1.2}))
 				step = 2; t = 0; frameLog = 4
 		2:
 			peakDt = maxf(peakDt, d)
