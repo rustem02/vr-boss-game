@@ -840,7 +840,7 @@ func update(dt: float, xrInput = null) -> void:
 				dash.hit[e] = true; g.hitEnemy(e, 15 * dmgMult, dash.dir, 5, {"src": "dash"})
 		if dash.t > 0.18: dash = null
 	var cp := _camPos()
-	var kp: Vector3 = Arena.keepIn(cp, 0.35, Arena.ARENA_R - 0.6)
+	var kp: Vector3 = Arena.keepIn(Vector3(cp.x, 0, cp.z), 0.35, Arena.ARENA_R - 0.6)
 	if g.castle:
 		var r = g.castle.pushOut(kp, 0.3)   # если castle.pushOut возвращает вектор — берём его
 		if r is Vector3: kp = r
@@ -1289,13 +1289,13 @@ func updateFlying(dt: float) -> void:
 			if F.hits.size() >= 4 and F.mode == "throw": F.mode = "fall"; F.vel *= 0.3
 			if F.mode == "throw" and F.t > 3: F.mode = "fall"
 			var room = Arena.regionAt(m.position.x, m.position.z)
-			var ceil: float = room.h - 0.15 if room else CEIL
+			var ceil: float = room.h - 0.15 if room else Arena.ceilAt(m.position.x, m.position.z)
 			if m.position.y > ceil: m.position.y = ceil; F.vel.y = -absf(F.vel.y) * 0.3
 			var hitPillar := false
 			if not room:
 				var pills = g.world.get("pillars") if g.world else null
 				for pl in (pills if pills else []):
-					if Vector2(m.position.x - pl.x, m.position.z - pl.z).length() < 0.75 and m.position.y < 9: hitPillar = true
+					if Vector2(m.position.x - pl.x, m.position.z - pl.z).length() < Arena.PIER_R + 0.05 and m.position.y < Arena.SPRING: hitPillar = true
 			var before: Vector3 = m.position
 			var after: Vector3 = Arena.keepIn(before, 0.12 if room else 0.0, WALL_STICK)
 			var wallHit := after != before

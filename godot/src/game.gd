@@ -22,6 +22,7 @@ const WAVE_LINES := [
 const SEER := "Голос пророчества"
 
 var scene: Node3D
+const Warmup := preload("res://src/warmup.gd")
 var camera: XRCamera3D
 var dolly: XROrigin3D
 var fx
@@ -114,6 +115,7 @@ func _ready() -> void:
 	setupXR()
 	resetDolly()
 	updateBoss()
+	Warmup.run(self)
 
 func resetDolly() -> void:
 	dolly.position = Arena.START; dolly.rotation = Vector3.ZERO; player.yaw = 0.0; player.pitch = -0.12

@@ -184,7 +184,6 @@ class Enemy extends RefCounted:
 		stun = maxf(stun, 0.8)
 
 	func physics(dt: float) -> void:
-		var A: float = Arena.ARENA_R
 		root.position += vel * dt
 		if root.position.y > 0 or vel.y > 0: vel.y -= 14 * dt
 		if thrown and not dead: thrownHits()
@@ -202,13 +201,11 @@ class Enemy extends RefCounted:
 			if vel.y < 0: vel.y = 0
 			var f := maxf(0, 1 - 8 * dt)
 			vel.x *= f; vel.z *= f
-		var p := root.position
-		var r := Vector2(p.x, p.z).length()
-		if r > A + 3:
-			root.position.x *= (A + 3) / r; root.position.z *= (A + 3) / r
-		if thrown and r > A - 0.3: # удар о стену арены
+		# стены зала, колонны, помост
+		var kr: Array = Arena.keepInN(Vector3(root.position.x, 0, root.position.z), 0.3 if thrown else 0.4)
+		root.position.x = kr[0].x; root.position.z = kr[0].z
+		if thrown and kr[1] != null: # удар о стену
 			var sp := Vector2(vel.x, vel.z).length()
-			root.position.x *= (A - 0.3) / r; root.position.z *= (A - 0.3) / r
 			if sp > 5 and not dead:
 				var g = game
 				if g.gore: g.gore.splat(center(), 0.8)
@@ -310,9 +307,8 @@ class Enemy extends RefCounted:
 			var sp: float = def.speed * g.difficulty * (0.3 if crippled else 1.0) * (0.9 if disarmed else 1.0)
 			if move.length_squared() > 0.01:
 				p += move * sp * dt; moving = minf(1, move.length())
-			var r := Vector2(p.x, p.z).length()
-			if r > Arena.ARENA_R and p.z > Arena.GATE_Z + 0.5:
-				p.x *= Arena.ARENA_R / r; p.z *= Arena.ARENA_R / r
+			var ky := p.y; p.y = 0.0
+			p = Arena.keepIn(p, 0.4); p.y = ky
 			root.position = p
 			# атака
 			atkT -= dt
@@ -667,10 +663,8 @@ class Hero extends RefCounted:
 		if state == "kneel": ch.parts.torso.rotation.x = 0.6
 		# не подходить вплотную
 		if dist < 1.1 and state != "final": root.position += to * -(1.1 - dist)
-		var p := root.position
-		var r := Vector2(p.x, p.z).length()
-		if r > Arena.ARENA_R:
-			root.position.x *= Arena.ARENA_R / r; root.position.z *= Arena.ARENA_R / r
+		var kp: Vector3 = Arena.keepIn(Vector3(root.position.x, 0, root.position.z), 0.4)
+		root.position.x = kp.x; root.position.z = kp.z
 		a.walkPhase += dt * 14 * moving; a.walkAmp += (moving - a.walkAmp) * minf(1, dt * 8)
 		Characters.animate(ch, a)
 		if state == "kneel":

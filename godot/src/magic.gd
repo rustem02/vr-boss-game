@@ -185,7 +185,7 @@ class PlayerShots extends RefCounted:
 				if B:
 					g.destruct.projectile(B, s, pos)
 					if not s.pierce or s.explode != null: end = true
-			if not end and pos.y < 0.05 and s.groundHit: end = true
+			if not end and s.groundHit and pos.y < (0.05 if pos.z < 100.0 else Arena.floorY(pos.x, pos.z) + 0.05): end = true
 			if not end and s.t > 0.05 and Magic.outside(pos): end = true
 			if end:
 				if s.explode != null: s.explode.call(s)
